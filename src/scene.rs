@@ -76,6 +76,7 @@
 //! rope lamp ground at 50 40 to 50 10 length 30
 //! weld car cargo break 25           # optional attachment failure load in kN
 //! follow car zoom 3                  # the camera follows `car`, 3 times closer than the whole world
+//! follow fire zoom 3                 # ...or follows wherever things are burning (a street fire)
 //! upright bike strength 60           # a balance assist keeps `bike` (and what's welded/wheeled to it) upright
 //! player 40 260 look hero zoom 3     # the player, feet at x y; `look` = assets/characters/hero
 //! body 120.5 40.0 15                 # a saved object: centre x y, angle in degrees,
@@ -114,6 +115,8 @@ pub struct Loaded {
     pub joints: Vec<PendingJoint>,
     /// The object the camera follows, and how close (0 = editor decides).
     pub follow: Option<(usize, f32)>,
+    /// `follow fire [zoom Z]`: the camera follows the fire, this close.
+    pub follow_fire: Option<f32>,
     /// Objects kept upright by a balance assist: (object number, strength).
     pub upright: Vec<(usize, crate::physics::Balance)>,
     /// Triggers (`by` an object = its number N+1, like joints).
@@ -274,6 +277,10 @@ impl Loaded {
             sim.follow = ids.get(n).copied().flatten();
             sim.zoom = zoom;
         }
+        if let Some(zoom) = self.follow_fire {
+            sim.follow_fire = true;
+            sim.zoom = zoom;
+        }
         for (index,name,mut loaded,inherit) in self.layers {
             if inherit {
                 loaded.world=sim.world.clone();
@@ -384,6 +391,7 @@ fn load_depth(text: &str, mats: &Materials, base: Option<&Path>, allow_place: bo
     let mut names: HashMap<String, usize> = HashMap::new();
     let mut joints: Vec<PendingJoint> = Vec::new();
     let mut follow: Option<(usize, f32)> = None;
+    let mut follow_fire: Option<f32> = None;
     let mut upright: Vec<(usize, crate::physics::Balance)> = Vec::new();
     let mut triggers: Vec<crate::trigger::Trigger> = Vec::new();
     let mut mission: Option<crate::mission::Mission> = None;
@@ -1176,6 +1184,10 @@ fn load_depth(text: &str, mats: &Materials, base: Option<&Path>, allow_place: bo
                 }
                 None => err("use `upright NAME [strength 60] [air 1] [heavy 1]` with a named object".into()),
             },
+            "follow" if words.get(1).is_some_and(|w| w.eq_ignore_ascii_case("fire")) => {
+                let zoom = words.iter().position(|w| w.eq_ignore_ascii_case("zoom")).and_then(|i| words.get(i + 1)).and_then(|z| z.parse::<f32>().ok()).unwrap_or(0.0);
+                follow_fire = Some(zoom.clamp(0.0, 20.0));
+            }
             "follow" => match words.get(1).map(|w| w.to_lowercase()).and_then(|w| names.get(&w).copied()) {
                 Some(n) => {
                     let zoom = words
@@ -1186,7 +1198,7 @@ fn load_depth(text: &str, mats: &Materials, base: Option<&Path>, allow_place: bo
                         .unwrap_or(0.0);
                     follow = Some((n, zoom.clamp(0.0, 20.0)));
                 }
-                None => err("use `follow NAME [zoom Z]` with a named object".into()),
+                None => err("use `follow NAME [zoom Z]` with a named object, or `follow fire [zoom Z]`".into()),
             },
             "pump" => {
                 let parse=(|| -> Result<crate::pump::Pump,String> {
@@ -1395,7 +1407,7 @@ fn load_depth(text: &str, mats: &Materials, base: Option<&Path>, allow_place: bo
     for (i, inst) in placed {
         instances[i] = Some(inst);
     }
-    Loaded { supplies, mining, mission, pumps, outside_temperature, layers, world, bodies, problems, heated, instances, joints, follow, upright, triggers, lighting, backdrop, weather, actors, player_zoom }
+    Loaded { supplies, mining, mission, pumps, outside_temperature, layers, world, bodies, problems, heated, instances, joints, follow, follow_fire, upright, triggers, lighting, backdrop, weather, actors, player_zoom }
 }
 
 /// Fill each column from `top(x)` down to `bottom` (exclusive), for x in
@@ -1697,6 +1709,8 @@ pub fn save(snap: &Snapshot, mats: &Materials) -> String {
     }
     if let Some(f) = snap.follow {
         out.push_str(&format!("\nfollow obj{f} zoom {}\n", snap.zoom));
+    } else if snap.follow_fire {
+        out.push_str(&format!("\nfollow fire zoom {}\n", snap.zoom));
     }
     for &(n, b) in &snap.upright {
         out.push_str(&format!("upright obj{n} strength {}", b.strength));

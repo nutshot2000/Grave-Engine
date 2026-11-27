@@ -1,0 +1,114 @@
+# House Street: a row of Timber Houses at night. Set one alight (Heat brush) and
+# watch it spread along the street over the wooden fences. The camera follows the fire.
+size 1600 230
+seed 7
+fill air
+rect stone 0 205 1600 25                      # the street
+
+sky #1a2850 #46588a stars
+layer clouds #8090c0 depth 0.05 y 30 height 18
+layer mountains #4a5888 depth 0.12 y 180 height 95 snow seed 9
+layer forest #2a3a44 depth 0.5 y 206 height 32 seed 4
+
+follow fire zoom 3
+lighting 0.22 #6070b0
+sun 25 0.45 #9fb0e0
+
+# House 1
+object assets/house/timber-house.glb 40 85 static
+light 95 177 50 strength 2 color #ffc070 flicker 0.15
+light 75 150 40 strength 1.6 color #ffd090
+light 131 117 45 strength 1.4 color #ffb060 flicker 0.3
+light 224 141 60 strength 2 color #fff0d0 cone 90 40
+# A wooden fence to the next house
+rect wood 236 190 64 2
+rect wood 236 197 64 2
+rect wood 236 186 2 19
+rect wood 244 186 2 19
+rect wood 252 186 2 19
+rect wood 260 186 2 19
+rect wood 268 186 2 19
+rect wood 276 186 2 19
+rect wood 284 186 2 19
+rect wood 292 186 2 19
+
+# House 2
+object assets/house/timber-house.glb 300 85 static
+light 355 177 50 strength 2 color #ffc070 flicker 0.15
+light 335 150 40 strength 1.6 color #ffd090
+light 391 117 45 strength 1.4 color #ffb060 flicker 0.3
+light 484 141 60 strength 2 color #fff0d0 cone 90 40
+# A wooden fence to the next house
+rect wood 496 190 64 2
+rect wood 496 197 64 2
+rect wood 496 186 2 19
+rect wood 504 186 2 19
+rect wood 512 186 2 19
+rect wood 520 186 2 19
+rect wood 528 186 2 19
+rect wood 536 186 2 19
+rect wood 544 186 2 19
+rect wood 552 186 2 19
+
+# House 3
+object assets/house/timber-house.glb 560 85 static
+light 615 177 50 strength 2 color #ffc070 flicker 0.15
+light 595 150 40 strength 1.6 color #ffd090
+light 651 117 45 strength 1.4 color #ffb060 flicker 0.3
+light 744 141 60 strength 2 color #fff0d0 cone 90 40
+# A wooden fence to the next house
+rect wood 756 190 64 2
+rect wood 756 197 64 2
+rect wood 756 186 2 19
+rect wood 764 186 2 19
+rect wood 772 186 2 19
+rect wood 780 186 2 19
+rect wood 788 186 2 19
+rect wood 796 186 2 19
+rect wood 804 186 2 19
+rect wood 812 186 2 19
+
+# House 4
+object assets/house/timber-house.glb 820 85 static
+light 875 177 50 strength 2 color #ffc070 flicker 0.15
+light 855 150 40 strength 1.6 color #ffd090
+light 911 117 45 strength 1.4 color #ffb060 flicker 0.3
+light 1004 141 60 strength 2 color #fff0d0 cone 90 40
+# A wooden fence to the next house
+rect wood 1016 190 64 2
+rect wood 1016 197 64 2
+rect wood 1016 186 2 19
+rect wood 1024 186 2 19
+rect wood 1032 186 2 19
+rect wood 1040 186 2 19
+rect wood 1048 186 2 19
+rect wood 1056 186 2 19
+rect wood 1064 186 2 19
+rect wood 1072 186 2 19
+
+# House 5
+object assets/house/timber-house.glb 1080 85 static
+light 1135 177 50 strength 2 color #ffc070 flicker 0.15
+light 1115 150 40 strength 1.6 color #ffd090
+light 1171 117 45 strength 1.4 color #ffb060 flicker 0.3
+light 1264 141 60 strength 2 color #fff0d0 cone 90 40
+# A wooden fence to the next house
+rect wood 1276 190 64 2
+rect wood 1276 197 64 2
+rect wood 1276 186 2 19
+rect wood 1284 186 2 19
+rect wood 1292 186 2 19
+rect wood 1300 186 2 19
+rect wood 1308 186 2 19
+rect wood 1316 186 2 19
+rect wood 1324 186 2 19
+rect wood 1332 186 2 19
+
+# House 6
+object assets/house/timber-house.glb 1340 85 static
+light 1395 177 50 strength 2 color #ffc070 flicker 0.15
+light 1375 150 40 strength 1.6 color #ffd090
+light 1431 117 45 strength 1.4 color #ffb060 flicker 0.3
+light 1524 141 60 strength 2 color #fff0d0 cone 90 40
+
+anchor 0 205 1600 25

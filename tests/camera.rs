@@ -84,3 +84,32 @@ fn camera_actions_survive_saving_and_bad_ones_are_explained() {
     let bad = scene::load("size 50 50\nfill air\ntrigger 0 0 10 10 : slowmo\n", &m, None);
     assert!(!bad.problems.is_empty(), "slowmo needs a number");
 }
+
+/// `follow fire`: the camera's target is the middle of whatever burns, and
+/// it moves on as the fire spreads.
+#[test]
+fn follow_fire_tracks_the_burning_part_of_the_world() {
+    let m = mats();
+    let text = "size 300 60\nfill air\nrect stone 0 50 300 10\nrect wood 20 40 260 2\nheat circle 25 39 4 900\nfollow fire zoom 3\n";
+    let (mut s, p) = scene::load(text, &m, None).into_sim(&m);
+    assert!(p.is_empty(), "{p:?}");
+    assert!(s.follow_fire && s.zoom == 3.0, "the scene line turns it on");
+    assert!(s.fire_at.is_none(), "nothing has been looked at yet");
+    let mut first = None;
+    for _ in 0..1800 {
+        s.step(&m);
+        if first.is_none() {
+            first = s.fire_at;
+        }
+    }
+    let (x0, _) = first.expect("the fire was found");
+    assert!(x0 < 60.0, "it starts where the wood was lit: {x0}");
+    let (x1, y1) = s.fire_at.expect("still burning along the plank");
+    assert!(x1 > x0 + 20.0, "the camera target moved along with the fire: {x0} -> {x1}");
+    assert!((30.0..50.0).contains(&y1), "at the plank's height: {y1}");
+    // Reset and rewind keep the setting.
+    let snap = s.snapshot();
+    assert!(Sim::restore(&snap, &m).follow_fire);
+    // Saving the scene keeps it too.
+    assert!(scene::save(&snap, &m).contains("follow fire zoom 3"));
+}

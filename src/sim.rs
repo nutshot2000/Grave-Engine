@@ -20,6 +20,12 @@ pub struct Sim {
     pub instances: HashMap<u64, Instance>,
     /// The object the camera follows, if any.
     pub follow: Option<u64>,
+    /// The camera follows the fire instead (`follow fire` in a scene): it
+    /// looks at `fire_at`, the middle of whatever is burning right now.
+    pub follow_fire: bool,
+    /// Where the fire is (cells), worked out every few frames while
+    /// `follow_fire` is on; None when nothing burns.
+    pub fire_at: Option<(f32, f32)>,
     /// How close the following camera is (times closer than showing the
     /// whole world). 0 = the editor decides.
     pub zoom: f32,
@@ -72,6 +78,8 @@ pub struct Snapshot {
     pub joints: Vec<JointSpec>,
     /// The object the camera follows (number N+1 in `bodies`), and how close.
     pub follow: Option<u64>,
+    /// The camera follows the fire (see `Sim::follow_fire`).
+    pub follow_fire: bool,
     pub zoom: f32,
     /// Objects with a balance assist: (number N+1 in `bodies`, strength).
     pub upright: Vec<(u64, crate::physics::Balance)>,
@@ -89,7 +97,7 @@ pub struct Snapshot {
 impl Snapshot {
     /// A snapshot of just a world, with no objects.
     pub fn of_world(world: World) -> Self {
-        Snapshot { supplies: Default::default(), mining: Default::default(), mission: None, pumps: Vec::new(), world, layers: Vec::new(), layer_names: Vec::new(), bodies: Vec::new(), instances: Vec::new(), joints: Vec::new(), follow: None, zoom: 0.0, upright: Vec::new(), triggers: Vec::new(), checkpoint: None, lighting: Default::default(), backdrop: Default::default(), weather: Default::default(), actors: Vec::new() }
+        Snapshot { supplies: Default::default(), mining: Default::default(), mission: None, pumps: Vec::new(), world, layers: Vec::new(), layer_names: Vec::new(), bodies: Vec::new(), instances: Vec::new(), joints: Vec::new(), follow: None, follow_fire: false, zoom: 0.0, upright: Vec::new(), triggers: Vec::new(), checkpoint: None, lighting: Default::default(), backdrop: Default::default(), weather: Default::default(), actors: Vec::new() }
     }
 }
 
@@ -102,7 +110,7 @@ impl Sim {
 
     /// Like `new`, with template links for the objects (same order).
     pub fn new_with(world: World, bodies: Vec<BodySpec>, instances: Vec<Option<Instance>>, mats: &Materials) -> Self {
-        let mut sim = Sim { supplies: Default::default(), mining: Default::default(), mission: None, pumps: Vec::new(), physics: Physics::new(world.w, world.h), world, layers: Vec::new(), layer_names: Vec::new(), instances: HashMap::new(), follow: None, zoom: 0.0, triggers: Vec::new(), events: Vec::new(), checkpoint: None, camera: Default::default(), lighting: Default::default(), backdrop: Default::default(), weather: Default::default(), weather_run: Default::default(), weather_view: None, seen: Default::default() };
+        let mut sim = Sim { supplies: Default::default(), mining: Default::default(), mission: None, pumps: Vec::new(), physics: Physics::new(world.w, world.h), world, layers: Vec::new(), layer_names: Vec::new(), instances: HashMap::new(), follow: None, follow_fire: false, fire_at: None, zoom: 0.0, triggers: Vec::new(), events: Vec::new(), checkpoint: None, camera: Default::default(), lighting: Default::default(), backdrop: Default::default(), weather: Default::default(), weather_run: Default::default(), weather_view: None, seen: Default::default() };
         for (b, inst) in bodies.into_iter().zip(instances.into_iter().chain(std::iter::repeat(None))) {
             if let (Some(id), Some(inst)) = (sim.physics.add(&mut sim.world, mats, b), inst) {
                 sim.instances.insert(id, inst);
@@ -301,6 +309,9 @@ impl Sim {
         }
         // Weather falls (and lightning strikes, adding blasts) before the
         // objects feel this frame's physics.
+        if self.follow_fire && self.world.frame % 10 == 0 {
+            self.fire_at = fire_centre(&self.world);
+        }
         let follow = self.follow.and_then(|id| self.physics.centre(id));
         crate::weather::step(&mut self.world, mats, &mut self.weather, &mut self.weather_run, self.weather_view, follow, &mut self.camera);
         {let _p=crate::profile::scope("sim.creatures"); crate::creatures::think(&mut self.physics,&mut self.world,mats);}
@@ -471,7 +482,7 @@ impl Sim {
             Some(id) => index(id).map(|n| l.on = Some(n)).is_some(),
             None => true,
         });
-        Snapshot { supplies: self.supplies.clone(), mining: self.mining.clone(), mission: self.mission.clone(), pumps: self.pumps.iter().filter_map(|p| { let mut p=p.clone(); p.drive=index(p.drive)?; Some(p) }).collect(), world, layers: self.layers.iter_mut().map(|l| l.snapshot()).collect(), layer_names: self.layer_names.clone(), bodies, instances, joints, follow, zoom: self.zoom, upright, triggers, checkpoint: self.checkpoint, lighting, backdrop: self.backdrop.clone(), weather: self.weather.clone(), actors }
+        Snapshot { supplies: self.supplies.clone(), mining: self.mining.clone(), mission: self.mission.clone(), pumps: self.pumps.iter().filter_map(|p| { let mut p=p.clone(); p.drive=index(p.drive)?; Some(p) }).collect(), world, layers: self.layers.iter_mut().map(|l| l.snapshot()).collect(), layer_names: self.layer_names.clone(), bodies, instances, joints, follow, follow_fire: self.follow_fire, zoom: self.zoom, upright, triggers, checkpoint: self.checkpoint, lighting, backdrop: self.backdrop.clone(), weather: self.weather.clone(), actors }
     }
 
     /// Put things back exactly as they were (objects aren't nudged out of
@@ -480,7 +491,7 @@ impl Sim {
         let mut world = snap.world.clone();
         world.wake_all(); // restored: look at everything again
         world.sounds.clear(); // (and nothing left to hear from before)
-        let mut sim = Sim { supplies: snap.supplies.clone(), mining: snap.mining.clone(), mission: snap.mission.clone(), pumps: Vec::new(), physics: Physics::new(world.w, world.h), world, layers: Vec::new(), layer_names: Vec::new(), instances: HashMap::new(), follow: None, zoom: snap.zoom, triggers: Vec::new(), events: Vec::new(), checkpoint: snap.checkpoint, camera: Default::default(), lighting: Default::default(), backdrop: snap.backdrop.clone(), weather: snap.weather.clone(), weather_run: Default::default(), weather_view: None, seen: Default::default() };
+        let mut sim = Sim { supplies: snap.supplies.clone(), mining: snap.mining.clone(), mission: snap.mission.clone(), pumps: Vec::new(), physics: Physics::new(world.w, world.h), world, layers: Vec::new(), layer_names: Vec::new(), instances: HashMap::new(), follow: None, follow_fire: snap.follow_fire, fire_at: None, zoom: snap.zoom, triggers: Vec::new(), events: Vec::new(), checkpoint: snap.checkpoint, camera: Default::default(), lighting: Default::default(), backdrop: snap.backdrop.clone(), weather: snap.weather.clone(), weather_run: Default::default(), weather_view: None, seen: Default::default() };
         sim.layers = snap.layers.iter().map(|s| Sim::restore(s,mats)).collect();
         sim.layer_names = snap.layer_names.clone();
         let links = snap.instances.iter().cloned().chain(std::iter::repeat(None));
@@ -547,4 +558,19 @@ mod parallel_tests {
             assert_eq!(a.physics.ids(),b.physics.ids());for id in a.physics.ids(){assert_eq!(a.physics.pose_of(id),b.physics.pose_of(id));}
         }
     }
+}
+
+/// The middle of everything burning in the world (cells), or None. Used by
+/// the follow-the-fire camera: as one house burns out and the next catches,
+/// the middle moves on with the fire.
+pub fn fire_centre(world: &World) -> Option<(f32, f32)> {
+    let (mut sx, mut sy, mut n) = (0.0f64, 0.0f64, 0u64);
+    for i in 0..world.mat.len() {
+        if world.is_burning(i) {
+            sx += (i % world.w) as f64;
+            sy += (i / world.w) as f64;
+            n += 1;
+        }
+    }
+    (n > 0).then(|| ((sx / n as f64) as f32, (sy / n as f64) as f32))
 }

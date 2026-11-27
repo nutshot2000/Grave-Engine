@@ -458,7 +458,24 @@ impl Physics {
     /// inside solid ground, it's moved up until it's clear.
     pub fn add(&mut self, world: &mut World, mats: &Materials, mut spec: BodySpec) -> Option<u64> {
         spec.y -= Self::lift_needed(world, mats, &spec);
-        self.add_raw(world, mats, spec)
+        let ball = spec.assembly.is_none() && looks_round(spec.w, spec.h, &spec.cells);
+        let id = self.add_raw(world, mats, spec)?;
+        if ball {
+            self.make_round(mats, id);
+        }
+        Some(id)
+    }
+
+    /// Give an object one smooth circle collider (a ball, a wheel) so it rolls.
+    fn make_round(&mut self, mats: &Materials, id: u64) {
+        let Some(n) = self.find(id) else { return };
+        if self.bodies[n].round {
+            return;
+        }
+        let mut b = std::mem::replace(&mut self.bodies[n], Body { bounds:(0,0,0,0), assembly: None, depth: 1.0, w: 0, h: 0, cells: Vec::new(), handle: self.ground, stamped: Vec::new(), born: 0, dirty: false, shard: false, round: false, id: 0 });
+        b.round = true;
+        self.build_colliders(&mut b, mats);
+        self.bodies[n] = b;
     }
 
     /// How far up (cells) an object must move to be clear of solid ground.
@@ -496,7 +513,15 @@ impl Physics {
     /// Add an object exactly where its spec says, without moving it out of
     /// the ground (restoring a saved moment).
     pub fn add_exact(&mut self, world: &mut World, mats: &Materials, spec: BodySpec) -> Option<u64> {
-        self.add_raw(world, mats, spec)
+        // Balls (a solid disc of cells, like `body circle`) roll on a smooth
+        // circle; otherwise their stair-stepped outline sits flat and a nudge
+        // won't start them rolling. Broken pieces (add_raw) never do.
+        let ball = spec.assembly.is_none() && looks_round(spec.w, spec.h, &spec.cells);
+        let id = self.add_raw(world, mats, spec)?;
+        if ball {
+            self.make_round(mats, id);
+        }
+        Some(id)
     }
 
     /// Add an object exactly where its spec says (pieces of broken things).
@@ -2972,4 +2997,27 @@ fn components(w: usize, h: usize, cells: &[Option<BodyCell>]) -> Vec<Vec<usize>>
         out.push(piece);
     }
     out
+}
+
+/// Whether an object's cells make a solid disc (a ball): square bounds, every
+/// cell inside the circle and the circle nearly full. Balls get a perfectly
+/// round collider so they roll freely.
+pub fn looks_round(w: usize, h: usize, cells: &[Option<BodyCell>]) -> bool {
+    if w < 5 || w.abs_diff(h) > 1 || cells.len() != w * h {
+        return false;
+    }
+    let r = w.max(h) as f32 / 2.0;
+    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+    let mut n = 0usize;
+    for (i, c) in cells.iter().enumerate() {
+        if c.is_none() {
+            continue;
+        }
+        let (dx, dy) = ((i % w) as f32 + 0.5 - cx, (i / w) as f32 + 0.5 - cy);
+        if (dx * dx + dy * dy).sqrt() > r + 0.25 {
+            return false;
+        }
+        n += 1;
+    }
+    n as f32 >= 0.85 * std::f32::consts::PI * r * r
 }

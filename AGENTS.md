@@ -86,7 +86,8 @@ The owner keeps the editor open while you work and watches changes arrive:
 
 Always verify changes by running scenes headless and **looking at the
 screenshots** (they're PNGs: open them). The report also prints objects,
-the player's state, and cells per material (counts include flying cells).
+the player's state, trigger events with their frame (check a level's chain of
+events), and cells per material (counts include flying cells).
 
 | Flag | What it does |
 | --- | --- |
@@ -119,6 +120,7 @@ Top level: `src/` (engine, editor in `app.rs`, games in `bin/`), `materials/`, `
 | `src/backdrop.rs` | sky gradient + parallax layers (hills, mountains, city, forest, clouds, image) drawn at world resolution for the camera centre (`renderer.set_camera`): layer x = world x - camera x (1 - depth). Renderer shows it in plain AIR cells; lit by ambient + sun, not world shadows; lamp haze in front. `PRESETS` for the editor menu. Scene lines `sky`/`layer` |
 | `src/light.rs` | lighting (sun shadows are swept per frame over just the slanted band that can reach the drawn window, from at most `MAX_SHADOW_ROWS` above it): `Lighting` on `Sim` (ambient level + tint, `Sun` swept row by row for shadows, `Light` lamps cast as rays with falloff, cones, flicker, `on` an object), `illuminate` (per-cell light; materials' `light_through()`), fades from the `lighting L S` trigger action. The renderer draws with it after `renderer.light(&sim)`; plain lighting = the old picture exactly. Saved as `lighting`/`sun`/`light` scene lines; in snapshots and undo |
 | `src/sim.rs` depth planes | `Sim::layers` are the planes behind the front (assets' `layer` command). Heat crosses planes each step; blasts echo to the other planes one frame later, weaker with distance (`echo_blasts`) |
+| `src/physics.rs` balls | An object whose cells make a solid disc (`body circle`) gets a smooth round collider (`looks_round`), so a nudge rolls it. Objects that fit exactly between scenery walls can wedge and crack: leave a cell either side |
 | `src/asset.rs` joints | Assets have rigid `weld`s and moving `joint`s (`hinge` = pivot, `motor` on a hinge, `wheel`, `rope`; second part may be `ground`). Always-on motors (no `drive`) use full strength through linkages (physics `MotorModel::ForceBased`); `drive` motors keep the tuned vehicle feel. Example: `oil_pumpjack.asset`. Guide: docs/ASSET-WORKSHOP.md |
 | `src/pump.rs` | Stroke-driven liquid transfer: a body attachment's upward travel moves existing cells from an intake rectangle to a free outlet. Finite supply, preserved material state, dry/blocked protection and snapshot/save support. Scene `pump LIQUID drive NAME at X Y intake X Y W H outlet X Y W H rate N`. Iron Heron example: docs/IRON-HERON.md |
 | `src/physics.rs` loads | Liquid resting on an object weighs it down where it rests (`loads`; not powders yet). Buoyancy needs water both sides, or water + a wall. Scene loading lifts objects out of scenery (an asset's parts together) and reports lifts over 2 cells as a scene problem. Example: Millbrook waterwheel (docs/MILLBROOK.md) |
@@ -218,7 +220,9 @@ live editor instructions above so the owner can watch.
   `turbulence`, `ambient`, `fill`, `rect`, `circle`, `line`, `heat`,
   `legend` + `grid`, `body`, `object FILE x y [scale S] [static] [material M]`,
   `place TEMPLATE x y [angle A] [material M] [flip]`, `name`, joints
-  (`hinge`, `wheel`, `weld`, `rope`, optional `break KN`), `follow`,
+  (`hinge`, `wheel`, `weld`, `rope`, optional `break KN`; an object hinged to `ground` does NOT collide with scenery
+  (it can swing through floors: add stops as objects, or weld to a frame)), `follow NAME` or `follow fire [zoom Z]`
+  (the camera tracks whatever is burning: `Sim::fire_at`),
   `upright NAME strength S` (balance assist), `player x y [look L] [zoom Z]`,
   level shapes `slope`, `hill`, `curve`, `poly` (filled below, optional
   `to Y` and `cover MAT DEPTH`), `anchor x y w h` (pinned scenery), and

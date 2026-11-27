@@ -2388,6 +2388,7 @@ impl Sandbox {
                 if ui.checkbox(&mut follow, "📷 Camera follows the selected object").changed() {
                     if follow { self.start_following(); } else { self.sim.follow = None; }
                 }
+                ui.checkbox(&mut self.sim.follow_fire, "🔥 Camera follows the fire").on_hover_text("While playing, the camera keeps the burning part of the world in view (scene line `follow fire zoom 3`)");
                 ui.checkbox(&mut self.view.heat, "🌡 Heat view (temperatures as colours)");
                 ui.checkbox(&mut self.studio.inspector_open, "🔍 Inspector panel (right)");
                 ui.checkbox(&mut self.show_activity, "🤖 AI activity panel");
@@ -3164,6 +3165,8 @@ Click to mute. The volume is in the View menu.")
             Some((p, (0.0, 0.0)))
         } else if let Some(b) = self.sim.follow.and_then(|id| self.sim.physics.spec_of(&self.sim.world, id)) {
             Some(((b.x, b.y), (b.vx, b.vy)))
+        } else if let Some(p) = self.sim.fire_at.filter(|_| self.sim.follow_fire && self.playing) {
+            Some((p, (0.0, 0.0)))
         } else if self.playing {
             self.sim.physics.actor_status().first().map(|p| ((p.x, p.y-if p.rope.is_some(){30.}else{0.}), (0.0, 0.0)))
         } else {

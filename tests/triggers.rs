@@ -59,8 +59,9 @@ fn triggers_survive_save_load_and_restore() {
 #[test]
 fn repeat_triggers_fire_every_time_something_enters() {
     let m = mats();
-    // A ball bouncing on rubber through a low box: it fires on each entry.
-    let mut s = sim(&m, "size 60 100\nfill air\nrect rubber 0 90 60 10\nbody circle rubber 30 40 3\nname ball\ntrigger 0 75 60 15 by ball repeat : score 1\n");
+    // A ball bouncing on rubber through a thin box just above where it
+    // lands: it fires on each entry (falling in, then each bounce through it).
+    let mut s = sim(&m, "size 60 100\nfill air\nrect rubber 0 90 60 10\nbody circle rubber 30 40 3\nname ball\ntrigger 0 79 60 4 by ball repeat : score 1\n");
     let mut score = 0;
     for _ in 0..600 {
         s.step(&m);

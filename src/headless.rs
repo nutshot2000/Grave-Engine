@@ -183,8 +183,14 @@ pub fn run(o: &Options) -> i32 {
     let start = std::time::Instant::now();
     sim.physics.set_throttle(o.throttle);
     sim.physics.set_controls(grave_engine_controls(o.walk, o.jump));
+    let mut happened: Vec<String> = Vec::new();
     for f in 1..=o.frames {
         sim.step(&mats);
+        // Trigger events (messages, checkpoints, finish), in the order they
+        // happened, so a level's chain of events can be checked headless.
+        for e in sim.events.drain(..) {
+            happened.push(format!("  frame {f} ({:.1}s): {e:?}", f as f32 / 60.0));
+        }
         if let Some(every) = o.every.filter(|e| *e > 0)
             && f % every == 0 && f != o.frames {
                 let actors = sim.physics.actor_status();
@@ -273,6 +279,12 @@ pub fn run(o: &Options) -> i32 {
     }
     if specs.len() > 40 {
         println!("  ...and {} more", specs.len() - 40);
+    }
+    if !happened.is_empty() {
+        println!("Trigger events:");
+        for line in &happened {
+            println!("{line}");
+        }
     }
     println!("Cells by material:");
     for (name, count, burning) in world.census(&mats) {
