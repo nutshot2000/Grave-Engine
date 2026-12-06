@@ -1,0 +1,16 @@
+# Firm water gel used as a fusible seal.
+about = Holds its shape at room temperature. Breaks down into water when heated.
+state = solid
+density = 1050
+color = #74cddf
+color_variation = 0.08
+temperature = 18
+conducts_heat = 0.15
+heat_capacity = 2
+melts_at = 55
+melts_into = water
+strength = 55
+toughness = 6000
+friction = 0.4
+lets_light_through = 0.6
+texture = textures/ice.png
