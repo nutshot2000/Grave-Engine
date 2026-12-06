@@ -1,0 +1,95 @@
+# Keelwatch - tug Kestrel and the customs raider Red Kite.
+size 248 100
+seed 41
+fill air
+sky #050b1b #182b43 stars
+
+# Armoured spine, sloping bow, aft drive bells.
+backwall steel 23 28 108 52
+rect steel 22 26 109 3
+rect aluminium 26 25 92 1
+line steel 130 27 150 49 3
+line steel 150 49 150 65 3
+line steel 150 65 133 80 3
+rect steel 22 80 112 4
+rect steel 22 28 3 52
+rect steel 130 28 3 52
+rect steel 26 54 28 2
+rect steel 60 54 70 2
+rect steel 78 28 2 13
+rect steel 78 56 2 13
+rect brass 78 41 2 2
+rect brass 78 69 2 2
+rect steel 14 41 8 28
+rect copper 8 39 8 10
+rect copper 8 61 8 10
+rect crystal_cyan 7 40 1 8
+rect crystal_cyan 7 62 1 8
+line copper 28 84 44 89 2
+line copper 44 89 99 89 2
+line steel 99 89 111 83 2
+rect ceramic 92 22 28 3
+rect steel 99 19 22 3
+rect copper 120 19 16 2
+rect steel 138 51 17 3
+rect lamp_glass 135 60 10 2
+
+# Kestrel's dorsal radiator, bridge glazing and yellow salvage markings.
+rect steel 39 22 30 3
+rect copper 41 21 3 2
+rect copper 47 21 3 2
+rect copper 53 21 3 2
+rect copper 59 21 3 2
+rect copper 65 21 3 2
+backwall iron 133 44 10 26
+line glass 134 40 144 50 2
+rect brass 135 54 13 1
+rect brass 31 81 12 2
+rect brass 47 81 5 2
+rect brass 108 81 12 2
+rect aluminium 16 43 5 2
+rect aluminium 16 66 5 2
+rect steel 84 23 2 2
+line aluminium 84 23 84 16 1
+rect plastic 84 16 2 1
+# Upper deck cable channels, insulated lower-deck pipe.
+rect copper 35 37 17 1
+rect ceramic 39 36 2 3
+rect ceramic 48 36 2 3
+rect steel 88 37 26 1
+rect copper 106 36 3 3
+rect copper 62 70 12 1
+rect copper 85 70 11 1
+# Working stations, cable trays and coolant reservoir.
+rect steel 27 47 11 7
+rect crystal_cyan 28 46 8 2
+rect wood 28 50 7 3
+rect steel 115 48 12 6
+rect copper 116 46 10 3
+rect wood 118 50 7 3
+rect steel 26 68 12 12
+rect glass 27 64 1 5
+rect glass 37 64 1 5
+rect water 28 65 9 3
+rect wood 29 74 6 4
+rect steel 113 69 13 11
+rect copper 114 65 10 5
+rect crystal_cyan 116 64 6 2
+rect wood 117 73 8 5
+
+# The raider has a swept twin-boom silhouette and a centre battery.
+line steel 184 45 215 31 3
+line steel 215 31 238 30 4
+line copper 192 43 220 33 2
+line steel 186 53 215 69 3
+line steel 215 69 239 70 4
+line copper 194 56 221 67 2
+rect steel 183 46 48 8
+rect aluminium 201 42 24 4
+rect plastic 212 44 11 3
+rect copper 220 53 10 4
+rect steel 230 39 5 21
+rect crystal_violet 235 40 2 7
+rect crystal_violet 235 53 2 7
+rect copper 177 47 11 2
+anchor 0 0 248 100

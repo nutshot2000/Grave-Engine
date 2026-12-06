@@ -1,0 +1,8 @@
+pause = key Space, pad Start
+crew = key Tab, pad RB
+room = key D, pad Right
+previous = key A, pad Left
+order = key Enter, pad A
+power = key P, pad X
+fire = key F, pad RT
+restart = key R, pad Back
