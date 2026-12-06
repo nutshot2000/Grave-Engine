@@ -19,15 +19,16 @@ anchor 0 130 590 4
 player 26 130 look explorer zoom 2.2 climb 2 reach 6
 
 # Drop weight. The fusible shelf releases the brass ball into the receiver.
-rect fusible_gel 134 65 22 2
-anchor 134 65 22 2
+rect fusible_gel 130 65 31 3
+rect iron 127 50 3 18
+rect iron 161 50 3 18
+anchor 127 50 37 18
 body circle brass 145 58 6
 name tideweight
-rect iron 131 92 29 3
-anchor 131 92 29 3
-rect iron 131 87 2 6
-rect iron 158 87 2 6
-anchor 131 87 29 8
+rect iron 121 94 48 3
+rect iron 121 86 3 9
+rect iron 166 86 3 9
+anchor 121 86 48 11
 light 145 79 38 strength 0.85 color #ffc077
 # The receiver contact heats the gel seal in the sluice. The plug blocks
 # the entire pier and holds back the header tank at its upper end.
@@ -65,8 +66,8 @@ light 25 102 34 strength 0.9 color #ffc582
 light 279 145 32 strength 0.9 color #8dd8dc
 
 trigger 0 90 58 40 by player : message LAST LIGHT AT GULL ROCK - Open the locked sluice, then reach the lighthouse. D moves right, W jumps.
-trigger 108 86 16 45 by player : heat rect 131 64 28 5 90 ; message RELEASE PLATE - The brass weight trips the sluice heater.
-trigger 131 78 28 13 by tideweight : heat rect 207 72 10 58 82 ; focus 180 96 2.4 ; zoom 0.8 2.4 ; shake 1.2 ; message HEATER TRIPPED - The gate seal melts and drains onto the pier.
+trigger 108 86 16 45 by player : heat rect 130 65 31 3 90 ; message RELEASE PLATE - The brass weight trips the sluice heater.
+trigger 124 81 42 12 by tideweight : heat rect 207 72 10 58 82 ; focus 180 96 2.4 ; zoom 0.8 2.4 ; shake 1.2 ; message HEATER TRIPPED - The gate seal melts and drains onto the pier.
 trigger 226 95 14 39 by player : checkpoint 226 128 ; message SLUICE OPEN - Follow the water into the tideway. Use the rock ramp to climb out.
 trigger 330 92 19 43 by player : checkpoint 342 128 ; message EAST PIER - Reach the striped light to send the all-clear.
 trigger 518 92 24 40 by player : heat rect 484 85 15 7 480 ; finish ; score 1000 ; message GULL ROCK REPORTING - Signal fire lit. All hands ashore. ; sky #798da7 #ffd7a1 3 ; sun -32 0.8 #ffd199 3 ; weather clear 2
