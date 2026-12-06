@@ -16,6 +16,12 @@ Open **Play/Cave-Explorer.cmd**. [Controls and editing guide](docs/DEEPWARD.md).
 **Cinderwell** is a short spellcraft run with levitation and reactive terrain.
 Open **Play/Cinderwell.cmd**. [Controls and editing guide](docs/CINDERWELL.md).
 
+## Keelwatch
+
+Open **Play/Keelwatch.cmd** to command the salvage tug Kestrel in a single fight against the Red Kite. The fight starts paused. Select a crew member and click a room to send them through the ship. Crew at a damaged station fight fires and repair it. Space pauses or resumes, and F queues one shot.
+
+Two power cells serve three systems. A charged shield absorbs ordinary volleys. Crewed, powered engines build evasion against either kind of shot. A reactor below 40% cuts available power to one cell and drains hull. When repairs restore capacity, click the system you want back online. Open the cutaway in the editor under `scenes/keelwatch.txt` and choose **Play Keelwatch** for the fight.
+
 ## Neon Undertow
 
 A twin-stick shooter set across three industrial relay stations. Shoot through

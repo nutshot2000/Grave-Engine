@@ -2421,6 +2421,9 @@ impl Sandbox {
                 self.animation_editor.select(&self.sim, 0);
                 self.animation_editor.open = true;
             }
+            if Path::new(&self.scene_path).file_stem().is_some_and(|n| n == "keelwatch") && ui.button("Play Keelwatch").clicked() {
+                self.open_standalone_game("keelwatch");
+            }
             if is_undertow_scene(Path::new(&self.scene_path))
                 && ui.button("Play Neon Undertow").on_hover_text("Open the saved station in the shooter").clicked()
             {
@@ -2531,6 +2534,7 @@ Click to mute. The volume is in the View menu.")
         for group in SCENE_GROUPS {
             ui.menu_button(group, |ui| {
                 if group == "Games & levels" {
+                    if ui.button("Keelwatch (play game)").clicked() { self.open_standalone_game("keelwatch"); ui.close(); }
                     if ui.button("Neon Undertow (play game)").clicked() { self.open_standalone_game("neon-undertow"); ui.close(); }
                     if ui.button("Cinderwell (play game)").clicked() { self.open_standalone_game("cinderwell"); ui.close(); }
                     if ui.button("Dust Hawk — Operation Red Mesa (2.5D)").clicked() { self.open_standalone_game("dust-hawk"); ui.close(); }
