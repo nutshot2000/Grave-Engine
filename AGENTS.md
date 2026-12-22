@@ -38,7 +38,8 @@ bodies), with a game layer on top.
 
 ```bash
 cargo build --release
-cargo test --release                       # ~110 tests, ~10 s
+tools/test.sh                              # every test (~525), several programs at a time: under a minute
+cargo run --release --example speed         # ms per frame: simulating, rewind, drawing (add --detail)
 ./target/release/grave-engine scenes/player.txt         # the editor (window)
 ./target/release/grave-engine --run scenes/player.txt --frames 600 --walk 1 --jump --player-view 160 --scale 6 --shot shots/out.png
 tools/check.sh        # or tools\check.ps1: build + all tests + a screenshot of every scene
@@ -137,11 +138,13 @@ Top level: `src/` (engine, editor in `app.rs`, games in `bin/`), `materials/`, `
 | `src/sim.rs` | `Sim` = world + physics + template links + camera follow; `Snapshot` for reset/undo/rewind/save |
 | `src/scene.rs` | scene text format: load and save (format reference at the top of the file) |
 | `src/edit.rs` | editor operations: regions, clipboard, transforms, undo `History`, rewind `Timeline` |
+| `src/safe_save.rs` | **Safe saving**: `save(backups, file, text)` copies the old file to `saves/backups/` (git-ignored, last 30 per scene), then swaps the new one in whole; if the backup fails nothing is written. The editor's Save (button, Ctrl+S) uses it. Once a level has been played (`Sandbox::played`) Save asks: the level as built (`built_level()`, kept in `before_play` even when pausing and playing again moves the Reset point) or as it looks now. File > Earlier versions shows an old one (undoable; the file changes only on Save) |
+| `src/workers.rs` | Helper threads that stay ready: `workers::run(jobs)` shares jobs between cores, results in order (jobs may call `run` themselves). Use it instead of `thread::scope` in per-frame code (starting threads costs ~0.5 ms). `world.rs`'s `run_bands` and the renderer use it |
 | `src/template.rs` | reusable objects (`templates/*.txt`), copies that update when the template changes |
 | `src/import.rs` | images, glTF/GLB, OBJ, FBX and .blend (via Blender), material picking by name/texture/colour, `make_character` |
 | `src/look.rs` | character looks: animation frames + `character.txt`, outline masks |
 | `src/notes.rs` | sticky notes: `.notes.md` format, what a spot is (`describe`), notes following objects |
-| `src/render.rs` | cells to RGBA pixels (CPU), textures, glow, heat view, hidden cells. `draw_window(x, y, w, h)` draws only that part (pick it with `view_window`: steady size, so textures are reused) (plus a 40-cell margin for glow): the editor, Stunt Yard and screenshots draw just the view (pixel-identical to a full draw; tested) |
+| `src/render.rs` | cells to RGBA pixels (CPU; rows, blur strips and lamps are shared between cores, pixel-identical to one core), textures, glow, heat view, hidden cells. `draw_window(x, y, w, h)` draws only that part (pick it with `view_window`: steady size, so textures are reused) (plus a 40-cell margin for glow): the editor, Stunt Yard and screenshots draw just the view (pixel-identical to a full draw; tested) |
 | `src/headless.rs` | headless runs, screenshots with sharp characters |
 | `src/app.rs` | the editor (egui): tools (Select drags objects; during Play letting go mid-swing throws them: `fling`, `MAX_THROW`), inspector, right-click menu, notes, material settings, camera, HUD, UI tests |
 | `src/main.rs` | command line |
@@ -194,6 +197,11 @@ Key ideas:
 - **Snapshots** (`Sim::snapshot` / `Sim::restore`) carry the world (without
   owned cells), objects, template links, joints (by object index + 1, 0 =
   ground), camera follow, characters. Used by Reset, undo, rewind and save.
+- **Rewind** (`edit::Timeline`) only looks at blocks that changed
+  (`World::blocks_changed_since`: awake or worked on since the last moment)
+  and shares unchanged blocks between whole copies. A cell written without
+  waking its block must call `World::note_change`, or rewind misses it (a test
+  in `edit.rs` compares every moment with a full copy).
 - **Sound never feeds back**: cues are only read by the player, so `Physics::heard` may be a `HashMap`. Add new kinds of sound as cues where the thing happens (`world.sound(Sound {..})`), not by polling state in the player.
 - Object ids restart in each restored physics world; `Physics::run_id()`
   tells worlds apart (notes use it to re-attach).

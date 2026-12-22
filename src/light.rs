@@ -377,13 +377,15 @@ pub fn illuminate(world: &World, mats: &Materials, lighting: &Lighting, lamps: &
     lamp_only.clear();
     lamp_only.extend_from_slice(out);
     // Lamps: rays outward from each, stopping at solid things.
-    let mut local: Vec<f32> = Vec::new();
-    let mut tint: Vec<[f32; 3]> = Vec::new();
-    for lamp in lamps {
+    // Each is worked out by itself (on several cores), then they're added up
+    // in order, so the picture is exactly the same however they're shared.
+    let through = &through;
+    let cast = |lamp: &Placed, local: &mut Vec<f32>, tint: &mut Vec<[f32; 3]>| {
         let r = lamp.radius.min(400.0);
+        local.clear();
         // Too far from the window to light any of it.
         if lamp.x + r < wx0 as f32 || lamp.y + r < wy0 as f32 || lamp.x - r > (wx0 + ww) as f32 || lamp.y - r > (wy0 + wh) as f32 {
-            continue;
+            return;
         }
         let ri = r.ceil() as i32;
         let side = (2 * ri + 1) as usize;
@@ -445,19 +447,31 @@ pub fn illuminate(world: &World, mats: &Materials, lighting: &Lighting, lamps: &
                 }
             }
         }
-        let c = [lamp.color[0] as f32 / 255.0 * lamp.strength, lamp.color[1] as f32 / 255.0 * lamp.strength, lamp.color[2] as f32 / 255.0 * lamp.strength];
-        let (ox, oy) = (lamp.x.floor() as i32 - ri, lamp.y.floor() as i32 - ri);
-        for ly in 0..side {
-            for lx in 0..side {
-                let v = local[ly * side + lx];
-                if v <= 0.0 {
-                    continue;
-                }
-                let (x, y) = (ox + lx as i32, oy + ly as i32);
-                let Some(i) = inside(x, y) else { continue };
-                let tn = tint[ly * side + lx];
-                for k in 0..3 {
-                    out[i][k] += v * c[k] * tn[k];
+    };
+    let mut room: Vec<(Vec<f32>, Vec<[f32; 3]>)> = vec![Default::default(); lamps.len().min(crate::workers::cores())];
+    for group in lamps.chunks(room.len().max(1)) {
+        let cast = &cast;
+        crate::workers::run(group.iter().zip(room.iter_mut()).map(|(lamp, (local, tint))| move || cast(lamp, local, tint)).collect());
+        for (lamp, (local, tint)) in group.iter().zip(&room) {
+            if local.is_empty() {
+                continue;
+            }
+            let ri = lamp.radius.min(400.0).ceil() as i32;
+            let side = (2 * ri + 1) as usize;
+            let c = [lamp.color[0] as f32 / 255.0 * lamp.strength, lamp.color[1] as f32 / 255.0 * lamp.strength, lamp.color[2] as f32 / 255.0 * lamp.strength];
+            let (ox, oy) = (lamp.x.floor() as i32 - ri, lamp.y.floor() as i32 - ri);
+            for ly in 0..side {
+                for lx in 0..side {
+                    let v = local[ly * side + lx];
+                    if v <= 0.0 {
+                        continue;
+                    }
+                    let (x, y) = (ox + lx as i32, oy + ly as i32);
+                    let Some(i) = inside(x, y) else { continue };
+                    let tn = tint[ly * side + lx];
+                    for k in 0..3 {
+                        out[i][k] += v * c[k] * tn[k];
+                    }
                 }
             }
         }

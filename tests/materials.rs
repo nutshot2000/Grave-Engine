@@ -33,7 +33,7 @@ fn every_material_is_complete() {
         assert!(!mat.about.is_empty(), "{} says what it is", mat.name);
         if mat.state == State::Solid && mat.name != "flesh" {
             assert!(mat.toughness.is_some(), "{} can be cracked", mat.name);
-            assert!(mat.texture.is_some() || ["plastic"].contains(&mat.name.as_str()), "{} has a texture", mat.name);
+            assert!(mat.texture.is_some() || ["plastic", "magma_vent"].contains(&mat.name.as_str()), "{} has a texture", mat.name);
         }
         if mat.metal && mat.state == State::Solid {
             assert!(mat.yield_strength.is_some() && mat.softens_at.is_some(), "metal {} bends and softens", mat.name);

@@ -266,6 +266,13 @@ fn state(w: &World, i: usize) -> CellState {
     CellState { mat: w.mat[i], temp: w.temp[i], burn: w.burn[i], life: w.life[i], flags: w.flags[i], shade: w.shade[i], paint: w.paint[i], tex: w.tex[i], coat: w.coat[i], coat_until: w.coat_until[i], back: w.back[i], depth_air: w.depth_air[i] }
 }
 
+/// `state`, as it is once objects are lifted out of the grid (they're kept
+/// separately): their cells are air, the same as `Sim::snapshot` leaves them.
+fn state_lifted(w: &World, i: usize) -> CellState {
+    let s = state(w, i);
+    if w.is_owned(i) { CellState { mat: AIR, paint: 0, coat: AIR, flags: 0, life: 0, burn: 0, ..s } } else { s }
+}
+
 fn restore_state(w: &mut World, i: usize, s: CellState) {
     w.mat[i] = s.mat;
     w.temp[i] = s.temp;
@@ -582,7 +589,7 @@ struct Moment {
     layers: Vec<Snapshot>,
     layer_names: Vec<String>,
     frame: u32,
-    keyframe: Option<Vec<CellState>>,
+    keyframe: Option<Vec<Block>>,
     cells: Vec<(u32, CellState)>,
     flying: Vec<crate::world::Flyer>,
     actors: Vec<crate::physics::ActorSpec>,
@@ -592,11 +599,16 @@ struct Moment {
     follow: Option<u64>,
 }
 
+/// The cells of one 32x32 block (smaller at the world's far edges), row by
+/// row. Full copies share the blocks that didn't change between them.
+type Block = std::sync::Arc<[CellState]>;
+
 /// Records what happens during Play so you can scrub back to any moment.
 ///
 /// Every `every` frames a moment is stored. Normally only the cells that
-/// changed are kept; every `KEYFRAME_EVERY` moments the whole grid is kept, so
-/// scrubbing never has to replay far. When it gets too big, the oldest
+/// changed are kept (only the world's awake blocks are looked at); every
+/// `KEYFRAME_EVERY` moments the whole grid is kept, so scrubbing never has to
+/// replay far. Blocks that stayed the same are shared between those. When it gets too big, the oldest
 /// stretch is dropped.
 pub struct Timeline {
     moments: Vec<Moment>,
@@ -605,6 +617,10 @@ pub struct Timeline {
     pub every: u32,
     counter: u32,
     bytes: usize,
+    /// When the newest moment, and the newest whole copy, were taken
+    /// (`World::change_mark`; 0 = look at everything).
+    mark: u64,
+    key_mark: u64,
 }
 
 const KEYFRAME_EVERY: usize = 40;
@@ -615,7 +631,7 @@ const TEMP_STEP: f32 = 1.0;
 
 impl Default for Timeline {
     fn default() -> Self {
-        Timeline { moments: Vec::new(), last: Vec::new(), every: 6, counter: 0, bytes: 0 }
+        Timeline { moments: Vec::new(), last: Vec::new(), every: 6, counter: 0, bytes: 0, mark: 0, key_mark: 0 }
     }
 }
 
@@ -651,13 +667,15 @@ impl Timeline {
         if i + 1 >= self.moments.len() {
             return;
         }
-        self.moments.truncate(i + 1);
-        self.bytes = self.moments.iter().map(moment_bytes).sum();
+        for m in self.moments.split_off(i + 1) {
+            self.forget(m);
+        }
+        (self.mark, self.key_mark) = (0, 0);
         // Rebuild `last` to match the moment we're continuing from.
         if let Some(cells) = self.cells_at(i) {
             self.last = cells;
         } else {
-            self.last = (0..sim.world.mat.len()).map(|c| state(&sim.world, c)).collect();
+            self.last = (0..sim.world.mat.len()).map(|c| state_lifted(&sim.world, c)).collect();
         }
         self.counter = 0;
     }
@@ -677,29 +695,54 @@ impl Timeline {
             return;
         }
         self.counter = 0;
-        let snap = sim.snapshot();
-        let w = &snap.world;
+        let snap = sim.snapshot_without_cells();
+        let w = &sim.world;
         let n = w.mat.len();
         let size = (w.w, w.h);
-        let key = force || self.moments.last().is_some_and(|m| m.size != size) || self.last.len() != n || self.moments.len().is_multiple_of(KEYFRAME_EVERY);
-        let (keyframe, cells) = if key {
-            let all: Vec<CellState> = (0..n).map(|i| state(w, i)).collect();
-            self.last = all.clone();
-            (Some(all), Vec::new())
+        let fresh = force || self.moments.last().is_some_and(|m| m.size != size) || self.last.len() != n;
+        let mut cells = Vec::new();
+        let mut keyframe = None;
+        if fresh {
+            self.last = (0..n).map(|i| state_lifted(w, i)).collect();
+            keyframe = Some((0..w.blocks()).map(|b| cut_block(&self.last, w, b)).collect::<Vec<Block>>());
         } else {
-            let mut cells = Vec::new();
-            for i in 0..n {
-                let now = state(w, i);
-                let was = self.last[i];
-                let same = CellState { temp: was.temp, ..now } == was
-                    && (now.temp - was.temp).abs() < TEMP_STEP;
-                if !same {
-                    cells.push((i as u32, now));
-                    self.last[i] = now;
+            let before = self.moments.iter().rev().find_map(|m| m.keyframe.as_ref());
+            if let Some(before) = before.filter(|_| self.moments.len().is_multiple_of(KEYFRAME_EVERY)) {
+                // A whole copy, exact to the degree: fresh blocks where
+                // anything may have changed since the last one, the rest shared.
+                let mut blocks = before.clone();
+                for b in w.blocks_changed_since(self.key_mark) {
+                    let (x0, x1, y0, y1) = w.block_cells(b);
+                    for y in y0..y1 {
+                        for i in y * w.w + x0..y * w.w + x1 {
+                            self.last[i] = state_lifted(w, i);
+                        }
+                    }
+                    blocks[b] = cut_block(&self.last, w, b);
+                }
+                keyframe = Some(blocks);
+            } else {
+                for b in w.blocks_changed_since(self.mark) {
+                    let (x0, x1, y0, y1) = w.block_cells(b);
+                    for y in y0..y1 {
+                        for i in y * w.w + x0..y * w.w + x1 {
+                            let now = state_lifted(w, i);
+                            let was = self.last[i];
+                            let same = CellState { temp: was.temp, ..now } == was
+                                && (now.temp - was.temp).abs() < TEMP_STEP;
+                            if !same {
+                                cells.push((i as u32, now));
+                                self.last[i] = now;
+                            }
+                        }
+                    }
                 }
             }
-            (None, cells)
-        };
+        }
+        self.mark = World::change_mark();
+        if keyframe.is_some() {
+            self.key_mark = self.mark;
+        }
         let moment = Moment {
             size, keyframe, cells, frame: w.frame, ambient: w.ambient, wind: w.wind,
             turbulence: w.turbulence, flying: w.flying.clone(), triggers: snap.triggers,
@@ -709,7 +752,7 @@ impl Timeline {
             layers: snap.layers, layer_names: snap.layer_names, actors: snap.actors,
             bodies: snap.bodies, links: snap.instances, joints: snap.joints, follow: snap.follow,
         };
-        self.bytes += moment_bytes(&moment);
+        self.bytes += moment_bytes(&moment) + own_blocks(&moment);
         self.moments.push(moment);
         self.trim_to_bytes(TIMELINE_BYTES);
     }
@@ -718,19 +761,44 @@ impl Timeline {
     fn trim_to_bytes(&mut self,limit:usize) {
         while self.bytes>limit && self.moments.len()>2 {
             if self.moments[1].keyframe.is_none() {
-                let Some(cells)=self.cells_at(1) else {break;};
-                self.bytes-=moment_bytes(&self.moments[1]);
-                self.moments[1].keyframe=Some(cells);self.moments[1].cells.clear();
-                self.bytes+=moment_bytes(&self.moments[1]);
+                let changed = std::mem::take(&mut self.moments[1].cells);
+                let Some(mut blocks) = self.moments[0].keyframe.clone() else { break };
+                self.bytes -= changed.len() * CHANGED_CELL;
+                let (w, _) = self.moments[1].size;
+                for (c, s) in changed {
+                    let (x, y) = (c as usize % w, c as usize / w);
+                    let (b, at) = block_at(w, x, y);
+                    if std::sync::Arc::get_mut(&mut blocks[b]).is_none() {
+                        blocks[b] = blocks[b].iter().copied().collect();
+                        self.bytes += std::mem::size_of_val(&*blocks[b]);
+                    }
+                    std::sync::Arc::get_mut(&mut blocks[b]).unwrap()[at] = s;
+                }
+                self.moments[1].keyframe = Some(blocks);
             }
-            let old=self.moments.remove(0);self.bytes-=moment_bytes(&old);
+            let old = self.moments.remove(0);
+            self.forget(old);
         }
+    }
+
+    /// Drop a moment, and count the memory that really frees (blocks other
+    /// moments still share stay).
+    fn forget(&mut self, m: Moment) {
+        self.bytes = self.bytes.saturating_sub(moment_bytes(&m) + own_blocks(&m));
     }
 
     /// The whole grid at moment `i`.
     fn cells_at(&self, i: usize) -> Option<Vec<CellState>> {
         let key = (0..=i).rev().find(|&k| self.moments[k].keyframe.is_some())?;
-        let mut cells = self.moments[key].keyframe.clone()?;
+        let blocks = self.moments[key].keyframe.as_ref()?;
+        let (w, h) = self.moments[key].size;
+        let mut cells = Vec::with_capacity(w * h);
+        for y in 0..h {
+            for x in (0..w).step_by(BLOCK) {
+                let (b, at) = block_at(w, x, y);
+                cells.extend_from_slice(&blocks[b][at..at + BLOCK.min(w - x)]);
+            }
+        }
         for m in &self.moments[key + 1..=i] {
             for &(c, s) in &m.cells {
                 cells[c as usize] = s;
@@ -780,16 +848,42 @@ impl Timeline {
     }
 }
 
+/// Block size, the same as the world's sleeping areas.
+const BLOCK: usize = 32;
+/// Bytes one changed cell takes.
+const CHANGED_CELL: usize = std::mem::size_of::<(u32, CellState)>();
+
+/// Which block cell (x, y) is in, and where in that block.
+fn block_at(w: usize, x: usize, y: usize) -> (usize, usize) {
+    let (bx, by) = (x / BLOCK, y / BLOCK);
+    let across = BLOCK.min(w - bx * BLOCK);
+    (by * w.div_ceil(BLOCK) + bx, (y % BLOCK) * across + x % BLOCK)
+}
+
+/// A copy of block `b` from a whole grid.
+fn cut_block(cells: &[CellState], w: &World, b: usize) -> Block {
+    let (x0, x1, y0, y1) = w.block_cells(b);
+    let mut out = Vec::with_capacity((x1 - x0) * (y1 - y0));
+    for y in y0..y1 {
+        out.extend_from_slice(&cells[y * w.w + x0..y * w.w + x1]);
+    }
+    out.into()
+}
+
+/// Bytes of whole-copy blocks only this moment has.
+fn own_blocks(m: &Moment) -> usize {
+    m.keyframe.iter().flatten().filter(|b| std::sync::Arc::strong_count(b) == 1).map(|b| std::mem::size_of_val(&**b)).sum()
+}
+
 fn moment_bytes(m: &Moment) -> usize {
-    let cell = std::mem::size_of::<CellState>();
-    m.layers.iter().map(crate::layers::snapshot_bytes).sum::<usize>() + m.keyframe.as_ref().map_or(0, |k| k.len() * cell)
+    m.layers.iter().map(crate::layers::snapshot_bytes).sum::<usize>()
         + std::mem::size_of_val(m.triggers.as_slice())
         + m.triggers.iter().map(|t| std::mem::size_of_val(t.actions.as_slice())).sum::<usize>()
         + std::mem::size_of_val(m.lighting.lights.as_slice())
         + std::mem::size_of_val(m.backdrop.layers.as_slice())
         + std::mem::size_of_val(m.pumps.as_slice())
         + std::mem::size_of_val(m.upright.as_slice())
-        + m.cells.len() * (cell + 4)
+        + m.cells.len() * CHANGED_CELL
         + (m.supplies.stock.len()+m.supplies.gas.len())*48 + m.supplies.tools.len()*64 + m.supplies.stations.len()*80
         + m.actors.len() * (std::mem::size_of::<crate::physics::ActorSpec>()+128) + m.actors.iter().filter_map(|a|a.rope.as_ref()).map(|r|r.pins.len()*8).sum::<usize>()
         + m.mining.fractures.len() * 48
@@ -843,5 +937,54 @@ mod budget_tests {
         for frame in 1..=12 {sim.world.frame=frame;sim.world.temp[3]=frame as f32*100.;sim.layers[0].world.temp[9]=frame as f32*90.;timeline.record(&mut sim);timeline.trim_to_bytes(1);}
         assert_eq!(timeline.len(),2);assert!(timeline.moments[0].keyframe.is_some());
         for (i,frame) in [(0,11),(1,12)] {assert!(timeline.restore(i,&mut sim,&mats));assert_eq!(sim.world.frame,frame);assert_eq!(sim.world.temp[3],frame as f32*100.);assert_eq!(sim.layers[0].world.temp[9],frame as f32*90.);}
+    }
+
+    /// Rewind only looks at awake blocks: every moment must still be the
+    /// same as a full copy of the world taken at that time.
+    #[test]
+    fn every_moment_matches_a_full_copy_taken_then() {
+        let mats = Materials::load_dir("materials");
+        let mut calm = 0;
+        for name in ["woodfire", "elemental-creatures", "millbrook-waterwheel", "cave-kit-trial"] {
+            let text = std::fs::read_to_string(format!("scenes/{name}.txt")).unwrap();
+            let (mut sim, _) = crate::scene::load(&text, &mats, Some(std::path::Path::new("scenes"))).into_sim(&mats);
+            let mut timeline = Timeline::new();
+            let mut copies = Vec::new();
+            for f in 0..600 {
+                if f == 300 {
+                    let (x, y) = (sim.world.w as i32 / 2, sim.world.h as i32 / 2);
+                    sim.world.heat_circle(x, y, 12, 900.0);
+                }
+                sim.step(&mats);
+                let had = timeline.last_frame();
+                timeline.record(&mut sim);
+                if timeline.last_frame() != had {
+                    let snap = sim.snapshot();
+                    copies.push((0..snap.world.mat.len()).map(|i| state(&snap.world, i)).collect::<Vec<_>>());
+                    calm += usize::from(sim.world.awake_fraction() < 0.9);
+                }
+            }
+            // (Scenes with depth layers fill the memory limit: the oldest are gone.)
+            assert_eq!(copies.len(), 100);
+            copies.drain(..copies.len() - timeline.len());
+            for (i, copy) in copies.iter().enumerate() {
+                let got = timeline.cells_at(i).unwrap();
+                for (c, (g, want)) in got.iter().zip(copy).enumerate() {
+                    assert!(CellState { temp: want.temp, ..*g } == *want && (g.temp - want.temp).abs() < TEMP_STEP, "{name} moment {i} cell {c}: {} {} not {} {}", g.mat, g.temp, want.mat, want.temp);
+                }
+            }
+            // The running memory count is right after dropping old moments too.
+            let limit = timeline.bytes / 3;
+            timeline.trim_to_bytes(limit);
+            let left = timeline.len();
+            for i in [0, left / 2, left - 1] {
+                let want = &copies[copies.len() - left + i];
+                assert!(timeline.cells_at(i).unwrap().iter().zip(want).all(|(g, w)| g.mat == w.mat && (g.temp - w.temp).abs() < TEMP_STEP));
+            }
+            let mut seen = std::collections::HashSet::new();
+            let real: usize = timeline.moments.iter().map(|m| moment_bytes(m) + m.keyframe.iter().flatten().filter(|b| seen.insert(b.as_ptr())).map(|b| std::mem::size_of_val(&**b)).sum::<usize>()).sum();
+            assert_eq!(timeline.bytes, real, "{name}: memory count");
+        }
+        assert!(calm > 50, "some of it was asleep ({calm})");
     }
 }

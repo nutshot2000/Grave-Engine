@@ -438,6 +438,19 @@ impl Sim {
     }
 
     pub fn snapshot(&mut self) -> Snapshot {
+        let mut snap = self.snapshot_without_cells();
+        snap.world = self.world.clone();
+        for i in 0..snap.world.mat.len() {
+            if snap.world.is_owned(i) {
+                snap.world.make_air(i);
+            }
+        }
+        snap
+    }
+
+    /// Everything but this plane's cells (`world` is left empty): rewind
+    /// keeps those its own way, a few changed blocks at a time.
+    pub(crate) fn snapshot_without_cells(&mut self) -> Snapshot {
         let bodies = self.physics.export(&mut self.world);
         let ids = self.physics.ids();
         let instances = ids.iter().map(|id| self.instances.get(id).cloned()).collect();
@@ -460,12 +473,6 @@ impl Sim {
         let follow = self.follow.and_then(index);
         let upright = self.physics.upright().into_iter().filter_map(|(id, s)| Some((index(id)?, s))).collect();
         let actors = self.physics.export_actors();
-        let mut world = self.world.clone();
-        for i in 0..world.mat.len() {
-            if world.is_owned(i) {
-                world.make_air(i);
-            }
-        }
         let triggers = self
             .triggers
             .iter()
@@ -482,7 +489,7 @@ impl Sim {
             Some(id) => index(id).map(|n| l.on = Some(n)).is_some(),
             None => true,
         });
-        Snapshot { supplies: self.supplies.clone(), mining: self.mining.clone(), mission: self.mission.clone(), pumps: self.pumps.iter().filter_map(|p| { let mut p=p.clone(); p.drive=index(p.drive)?; Some(p) }).collect(), world, layers: self.layers.iter_mut().map(|l| l.snapshot()).collect(), layer_names: self.layer_names.clone(), bodies, instances, joints, follow, follow_fire: self.follow_fire, zoom: self.zoom, upright, triggers, checkpoint: self.checkpoint, lighting, backdrop: self.backdrop.clone(), weather: self.weather.clone(), actors }
+        Snapshot { supplies: self.supplies.clone(), mining: self.mining.clone(), mission: self.mission.clone(), pumps: self.pumps.iter().filter_map(|p| { let mut p=p.clone(); p.drive=index(p.drive)?; Some(p) }).collect(), world: World::new(0, 0), layers: self.layers.iter_mut().map(|l| l.snapshot()).collect(), layer_names: self.layer_names.clone(), bodies, instances, joints, follow, follow_fire: self.follow_fire, zoom: self.zoom, upright, triggers, checkpoint: self.checkpoint, lighting, backdrop: self.backdrop.clone(), weather: self.weather.clone(), actors }
     }
 
     /// Put things back exactly as they were (objects aren't nudged out of

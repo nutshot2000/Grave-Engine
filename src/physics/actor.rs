@@ -1021,6 +1021,7 @@ impl Physics {
                 if !a.resting {
                     world.wake_at(wi);
                 }
+                world.note_change(wi);
                 world.mat[wi] = a.spec.mat;
                 let li = row * MASK_W + col;
                 world.temp[wi] = a.temps[li];

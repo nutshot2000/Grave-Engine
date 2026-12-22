@@ -179,12 +179,19 @@ pub struct World {
     /// Everything was just woken (load, reset, undo): after the next frame,
     /// calm areas go back to sleep soon instead of staying up (`settle_calm`).
     woke_all: bool,
+    /// When each block last may have changed, on the `CHANGE_CLOCK` (for
+    /// rewind, which only looks at those: `blocks_changed_since`).
+    changed_at: Vec<u64>,
     bw: usize,
     bh: usize,
     /// A number unique to this world (copies share it), so things worked
     /// out from it and kept between frames (sunlight) know it's the same one.
     pub id: u64,
 }
+
+/// Goes up each time someone asks what changed (`change_mark`). Shared by all
+/// worlds, so copies of a world never confuse it.
+static CHANGE_CLOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 static NEXT_WORLD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -203,8 +210,7 @@ const PARALLEL_CELLS: usize = 256 * 1024;
 
 /// How many cores to share big jobs between (`set_worker_threads` can cap it).
 fn worker_threads() -> usize {
-    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    let all = *N.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 16));
+    let all = crate::workers::cores();
     match CAP.load(std::sync::atomic::Ordering::Relaxed) {
         0 => all,
         cap => cap.min(all),
@@ -221,14 +227,7 @@ pub fn set_worker_threads(n: usize) {
 /// Run each job (one band of the world each) on its own core, or right here
 /// if there's only one. Results come back in band order.
 fn run_bands<R: Send, F: FnOnce() -> R + Send>(jobs: impl Iterator<Item = F>) -> Vec<R> {
-    let jobs: Vec<F> = jobs.collect();
-    if jobs.len() <= 1 {
-        return jobs.into_iter().map(|j| j()).collect();
-    }
-    std::thread::scope(|s| {
-        let running: Vec<_> = jobs.into_iter().map(|j| s.spawn(j)).collect();
-        running.into_iter().map(|r| r.join().unwrap()).collect()
-    })
+    crate::workers::run(jobs.collect())
 }
 /// Reactions with a chance below this per frame are "slow" (mud drying, wet
 /// sand drying): they don't keep an area awake. Instead its block is visited
@@ -282,6 +281,7 @@ impl World {
             awake: vec![AWAKE_FRAMES; w.div_ceil(BLOCK) * h.div_ceil(BLOCK)],
             active: vec![true; w.div_ceil(BLOCK) * h.div_ceil(BLOCK)],
             slow: vec![false; w.div_ceil(BLOCK) * h.div_ceil(BLOCK)],
+            changed_at: vec![0; w.div_ceil(BLOCK) * h.div_ceil(BLOCK)],
             bw: w.div_ceil(BLOCK),
             bh: h.div_ceil(BLOCK),
             sleeping: true,
@@ -384,6 +384,7 @@ impl World {
             let (bx, by) = (dx / BLOCK as i32, dy / BLOCK as i32);
             slide(&mut self.awake, bw, bh, bx, by, AWAKE_FRAMES);
             slide(&mut self.slow, bw, bh, bx, by, false);
+            self.changed_at.fill(CHANGE_CLOCK.load(std::sync::atomic::Ordering::Relaxed));
             self.plan_blocks();
         } else {
             self.wake_all();
@@ -395,6 +396,25 @@ impl World {
     pub fn wake_at(&mut self, i: usize) {
         let b = (i / self.w / BLOCK) * self.bw + (i % self.w) / BLOCK;
         self.awake[b] = AWAKE_FRAMES;
+    }
+
+    /// Cell `i` was changed without waking anything (a resting creature
+    /// redrawn): rewind still needs to know.
+    #[inline]
+    pub fn note_change(&mut self, i: usize) {
+        let b = (i / self.w / BLOCK) * self.bw + (i % self.w) / BLOCK;
+        self.changed_at[b] = CHANGE_CLOCK.load(std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// A point in time to ask `blocks_changed_since` about later.
+    pub fn change_mark() -> u64 {
+        CHANGE_CLOCK.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+    }
+
+    /// The blocks where any cell may have changed since `mark` (awake ones
+    /// always count: they may have been written to since the last step).
+    pub fn blocks_changed_since(&self, mark: u64) -> Vec<usize> {
+        (0..self.changed_at.len()).filter(|&b| self.awake[b] > 0 || self.changed_at[b] >= mark).collect()
     }
 
     /// Wake every block touching a box of cells (inclusive, clipped).
@@ -621,6 +641,7 @@ impl World {
     /// `make_air` without waking the area (a resting creature's body being
     /// redrawn in the same place: nothing around it needs to react).
     pub fn make_air_quietly(&mut self, i: usize) {
+        self.note_change(i);
         self.mat[i] = AIR;
         self.paint[i] = 0;
         self.coat[i] = AIR;
@@ -693,8 +714,12 @@ impl World {
             let (x, y) = (b.x as i32, b.y as i32);
             self.wake_box(x - r, y - r, x + r, y + r);
         }
-        for a in self.awake.iter_mut() {
-            *a = a.saturating_sub(1);
+        let clock = CHANGE_CLOCK.load(std::sync::atomic::Ordering::Relaxed);
+        for b in 0..self.awake.len() {
+            if self.active[b] || self.awake[b] > 0 {
+                self.changed_at[b] = clock;
+            }
+            self.awake[b] = self.awake[b].saturating_sub(1);
         }
     }
 

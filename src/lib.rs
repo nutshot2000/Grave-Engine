@@ -55,3 +55,9 @@ pub mod creatures;
 /// Shared hand attachments and cave presentation.
 pub mod tool_pose;
 pub mod cave_ui;
+
+/// Backups and all-or-nothing writes for the owner's files.
+pub mod safe_save;
+
+/// Helper threads shared by everything that splits work between cores.
+pub mod workers;

@@ -113,6 +113,16 @@ struct Sandbox {
     /// How things were when Play was last pressed. Reset goes back here.
     snapshot: Snapshot,
     ran_since_snapshot: bool,
+    /// The simulation has run since the level was opened, so what's on screen
+    /// is no longer the level as it was built. Save asks first (`save_scene`).
+    played: bool,
+    /// The level as it was built, once Play has moved the Reset point past it
+    /// (pause, then Play again). None = `snapshot` still is that.
+    before_play: Option<Snapshot>,
+    /// Save's question is showing.
+    save_question: bool,
+    /// Where earlier versions of scenes are kept.
+    backups: PathBuf,
     /// Edit > Generate caves: tile size, seed, how open, how many pools.
     cave_gen: (usize, u32, f32, f32, f32, f32),
     /// Generate caves: how much the walls are smoothed and bent (0..1).
@@ -320,6 +330,8 @@ const RESUME_CAM: &str = "GRAVE_RESUME_CAMERA";
 const RESUME_WINDOW: &str = "GRAVE_RESUME_WINDOW";
 /// Where Reset goes back to (the scene before it was played), kept across an update.
 const RESUME_RESET: &str = "GRAVE_RESUME_RESET";
+/// Set when the scene had been played, so Save still asks after an update.
+const RESUME_PLAYED: &str = "GRAVE_RESUME_PLAYED";
 
 /// One thing that happened with the AI: when (seconds since 1970), what, and
 /// the file it was about (to jump back to it).
@@ -359,7 +371,8 @@ fn ago(at: u64) -> String {
     match s {
         0..=59 => "just now".into(),
         60..=3599 => format!("{} min ago", s / 60),
-        _ => format!("{} h ago", s / 3600),
+        3600..=172_799 => format!("{} h ago", s / 3600),
+        _ => format!("{} days ago", s / 86_400),
     }
 }
 
@@ -450,6 +463,10 @@ impl Sandbox {
             join_first: None,
             rewind_pos: None,
             ran_since_snapshot: false,
+            played: false,
+            before_play: None,
+            save_question: false,
+            backups: PathBuf::from(grave_engine::safe_save::BACKUPS),
             cave_gen: (64, 1, 0.6, 0.2, 0.65, 0.75),
             cave_bend: 1.0,
             cave_dangers: 0.0,
@@ -582,6 +599,7 @@ impl Sandbox {
             // Play mustn't take a new reset point from it (that left Reset
             // stuck on the end of the run after an update).
             app.ran_since_snapshot = true;
+            app.played = std::env::var_os(RESUME_PLAYED).is_some();
         }
         if std::env::var_os(RESUME_SCENE).is_some() {
             // What the AI said the update was (`update TEXT` in live/agent.txt).
@@ -615,11 +633,14 @@ impl Sandbox {
         // Also the point Reset goes back to: the scene before it was played,
         // not the state it happened to be in when the update came.
         let reset = dir.parent().unwrap_or(&dir).join("editor-reset.txt");
-        let reset_ok = std::fs::write(&reset, scene::save(&self.snapshot, &self.mats)).is_ok();
+        let reset_ok = std::fs::write(&reset, scene::save(self.built_level(), &self.mats)).is_ok();
         let mut cmd = std::process::Command::new(&exe);
-        cmd.arg(&resume).env_remove(ORIGINAL_EXE).env(RESUME_SCENE, &self.scene_path).env(RESUME_NOTES, &self.notes_scene);
+        cmd.arg(&resume).env_remove(ORIGINAL_EXE).env_remove(RESUME_PLAYED).env(RESUME_SCENE, &self.scene_path).env(RESUME_NOTES, &self.notes_scene);
         if reset_ok {
             cmd.env(RESUME_RESET, &reset);
+        }
+        if self.played {
+            cmd.env(RESUME_PLAYED, "1");
         }
         if let Some(dir) = &self.mats.dir {
             cmd.arg("--materials").arg(dir);
@@ -1661,7 +1682,12 @@ impl Sandbox {
         self.playing = false;
         self.drag = Drag::None;
         match self.history.undo(&mut self.sim, &self.mats) {
-            Some(label) => { if label == "animation graph" { self.sync_animation_reset(); } self.say(format!("Undid: {label}")); },
+            Some(label) => {
+                if label == "animation graph" { self.sync_animation_reset(); }
+                // Undoing a Reset brings the played world back.
+                if label == "reset" { self.played = true; }
+                self.say(format!("Undid: {label}"));
+            }
             None => self.say("Nothing to undo"),
         }
         self.selection = Selection::None;
@@ -1911,51 +1937,130 @@ impl Sandbox {
         let path = PathBuf::from(&self.scene_path);
         match std::fs::read_to_string(&path) {
             Ok(text) => {
-                let (sim, problems) = scene::load(&text, &self.mats, path.parent()).into_sim(&self.mats);
-                self.sim = sim;
-                let name = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
-                self.endless = grave_engine::endless::Endless::from_scene(&text, &self.mats, path.parent(), &name);
-                if let Some(e) = &mut self.endless {
-                    e.new_run();
-                }
-                self.endless_reset_origin = (0, 0);
-                self.timeline.clear();
-                self.rewind_pos = None;
-                self.snapshot = self.sim.snapshot();
-                self.ran_since_snapshot = false;
-                self.playing = false;
-                self.selection = Selection::None;
-                self.hover = None;
-                self.cam = None;
-                self.scene_stamp = stamp(&path);
-                self.scene_assets = scene_assets(&text, &path);
-                self.notes_scene = path.clone();
-                self.notes = notes::load(&notes::path_for(&path));
-                self.notes_stamp = stamp(&notes::path_for(&path));
+                self.show_scene(&text, &path);
                 self.say(format!("Loaded {}", path.display()));
                 if self.notes.iter().any(|n| !n.done) {
                     self.say(format!("{} note(s) on this scene: see 📝 Notes", self.notes.iter().filter(|n| !n.done).count()));
-                }
-                for p in problems {
-                    self.say(p);
                 }
             }
             Err(e) => self.say(format!("Couldn't load {}: {e}", path.display())),
         }
     }
 
-    fn save_scene(&mut self) {
-        let path = PathBuf::from(&self.scene_path);
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
+    /// Put scene text on screen as the level saved at `path`.
+    fn show_scene(&mut self, text: &str, path: &Path) {
+        let (sim, problems) = scene::load(text, &self.mats, path.parent()).into_sim(&self.mats);
+        self.sim = sim;
+        let name = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
+        self.endless = grave_engine::endless::Endless::from_scene(text, &self.mats, path.parent(), &name);
+        if let Some(e) = &mut self.endless {
+            e.new_run();
         }
-        let snap = self.sim.snapshot();
-        match std::fs::write(&path, scene::save(&snap, &self.mats)) {
+        self.endless_reset_origin = (0, 0);
+        self.timeline.clear();
+        self.rewind_pos = None;
+        self.snapshot = self.sim.snapshot();
+        self.ran_since_snapshot = false;
+        self.played = false;
+        self.before_play = None;
+        self.save_question = false;
+        self.playing = false;
+        self.selection = Selection::None;
+        self.hover = None;
+        self.cam = None;
+        self.scene_stamp = stamp(path);
+        self.scene_assets = scene_assets(text, path);
+        self.notes_scene = path.to_path_buf();
+        self.notes = notes::load(&notes::path_for(path));
+        self.notes_stamp = stamp(&notes::path_for(path));
+        for p in problems {
+            self.say(p);
+        }
+    }
+
+    /// Reset goes back to how things are now. The level as it was built is
+    /// kept too, if this run has already changed it.
+    fn set_reset_point(&mut self) {
+        let old = std::mem::replace(&mut self.snapshot, self.sim.snapshot());
+        if self.played && self.before_play.is_none() {
+            self.before_play = Some(old);
+        }
+    }
+
+    /// The level as it was before any Play.
+    fn built_level(&self) -> &Snapshot {
+        self.before_play.as_ref().unwrap_or(&self.snapshot)
+    }
+
+    /// Save. Once the level has been played, what's on screen may be burned,
+    /// broken or half finished: ask which one is meant.
+    fn save_scene(&mut self) {
+        if self.played {
+            self.playing = false;
+            self.save_question = true;
+        } else {
+            let snap = self.sim.snapshot();
+            self.write_scene(&snap);
+        }
+    }
+
+    fn write_scene(&mut self, snap: &Snapshot) -> bool {
+        let path = PathBuf::from(&self.scene_path);
+        match grave_engine::safe_save::save(&self.backups, &path, &scene::save(snap, &self.mats)) {
             Ok(()) => {
                 self.scene_stamp = stamp(&path);
-                self.say(format!("Saved {}", path.display()));
+                self.say(format!("Saved {} (the version before is in File > Earlier versions)", path.display()));
+                true
             }
-            Err(e) => self.say(format!("Couldn't save {}: {e}", path.display())),
+            Err(e) => {
+                self.say(format!("Couldn't save {}: {e}. The file is as it was.", path.display()));
+                false
+            }
+        }
+    }
+
+    fn save_window(&mut self, ctx: &egui::Context) {
+        if !self.save_question {
+            return;
+        }
+        let (mut before, mut now, mut cancel) = (false, false, false);
+        egui::Window::new("💾 Save which one?").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
+            ui.label("You've pressed Play, so things may have moved, burned or broken since you built this level.");
+            ui.add_space(6.0);
+            before = ui.button(RichText::new("Save the level as it was before Play").strong()).on_hover_text("Leaves out everything since you pressed Play, including changes you made by hand after that").clicked();
+            now = ui.button("Save it as it looks now").on_hover_text("Keeps the damage, and any changes made since you pressed Play").clicked();
+            cancel = ui.button("Cancel").clicked();
+        });
+        if before {
+            let snap = self.built_level().clone();
+            self.write_scene(&snap);
+        }
+        if now {
+            let snap = self.sim.snapshot();
+            if self.write_scene(&snap) {
+                // This is the level now.
+                self.snapshot = snap;
+                self.endless_reset_origin = self.endless.as_ref().map_or((0, 0), |e| e.origin);
+                self.ran_since_snapshot = false;
+                self.played = false;
+                self.before_play = None;
+            }
+        }
+        if before || now || cancel || ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.save_question = false;
+        }
+    }
+
+    /// Put an earlier version of this scene on screen. The file itself only
+    /// changes when it's saved, and one Undo goes back.
+    fn open_earlier(&mut self, version: &Path) {
+        match std::fs::read_to_string(version) {
+            Ok(text) => {
+                let path = PathBuf::from(&self.scene_path);
+                self.change("open earlier version", |app| app.show_scene(&text, &path));
+                self.say("This is the earlier version. Save to keep it, or Undo to go back.");
+            }
+            Err(e) => self.say(format!("Couldn't open that version: {e}")),
         }
     }
 
@@ -2156,7 +2261,7 @@ impl Sandbox {
         }
         self.history.commit(&mut self.sim);
         self.continue_from_here();
-        self.snapshot = self.sim.snapshot();
+        self.set_reset_point();
         self.endless_reset_origin = self.endless.as_ref().map_or((0, 0), |e| e.origin);
         self.ran_since_snapshot = false;
         self.playing = true;
@@ -2165,14 +2270,14 @@ impl Sandbox {
 
     fn supply_action(&mut self,action:grave_engine::supplies::Action) {
         self.continue_from_here();
-        if !self.ran_since_snapshot {self.snapshot=self.sim.snapshot();}
+        if !self.ran_since_snapshot {self.set_reset_point();}
         let mut outcome=Ok(());
         self.change("workshop supplies",|app|{match action {
             grave_engine::supplies::Action::Equip(id)=>{if !app.sim.supplies.equip(&id){outcome=Err("Tool has not been built".into());}},
             grave_engine::supplies::Action::Craft(id)=>outcome=app.sim.craft(&app.supply_catalog,&id),
         }});
         self.supply_panel.message=match outcome {Ok(())=>"Ready — close storage to try it. F cycles tools.".into(),Err(e)=>e};
-        self.ran_since_snapshot=true;self.timeline.record_now(&mut self.sim);
+        self.ran_since_snapshot=true;self.played=true;self.timeline.record_now(&mut self.sim);
     }
 
     fn explorer_play(&self) -> bool {
@@ -2184,7 +2289,7 @@ impl Sandbox {
             self.continue_from_here();
         }
         if !self.ran_since_snapshot {
-            self.snapshot = self.sim.snapshot();
+            self.set_reset_point();
             self.endless_reset_origin = self.endless.as_ref().map_or((0, 0), |e| e.origin);
         }
         let t = Instant::now();
@@ -2205,6 +2310,7 @@ impl Sandbox {
         self.stream_endless();
         self.sim_ms = self.sim_ms * 0.9 + t.elapsed().as_secs_f32() * 1000.0 * 0.1;
         self.ran_since_snapshot = true;
+        self.played = true;
     }
 
     /// Endless maps: keep the player away from the world's edges by
@@ -2245,6 +2351,8 @@ impl Sandbox {
         self.timeline.clear();
         self.rewind_pos = None;
         self.ran_since_snapshot = false;
+        // (Reset may only go back to a pause half way through a run.)
+        self.played = self.before_play.is_some();
         self.playing = false;
         self.supply_panel.open=false;
         self.selection = Selection::None;
@@ -2520,6 +2628,20 @@ Click to mute. The volume is in the View menu.")
         ui.label(RichText::new("Scene file").weak());
         ui.add(egui::TextEdit::singleline(&mut self.scene_path).desired_width(260.)).on_hover_text("Where Save writes (and Reload reads)");
         if ui.button("💾 Save   Ctrl+S").on_hover_text("Write the scene to its file").clicked() { self.save_scene(); ui.close(); }
+        ui.menu_button("🕘 Earlier versions", |ui| {
+            let list = grave_engine::safe_save::versions(&self.backups, Path::new(&self.scene_path));
+            if list.is_empty() {
+                ui.label("None yet: one is kept each time you save over this scene.");
+            }
+            egui::ScrollArea::vertical().max_height(420.).show(ui, |ui| {
+                for (at, file) in &list {
+                    if ui.button(ago(*at)).on_hover_text("Show this version (the file only changes if you then save)").clicked() {
+                        self.open_earlier(file);
+                        ui.close();
+                    }
+                }
+            });
+        });
         if ui.button("📂 Reload from file").on_hover_text("Throw away changes and load the file again").clicked() { self.load_scene(); ui.close(); }
         ui.separator();
         ui.label(RichText::new("Open a scene").weak());
@@ -3912,6 +4034,9 @@ Click to mute. The volume is in the View menu.")
         if ctx.egui_wants_keyboard_input() {
             return;
         }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S)) {
+            self.save_scene();
+        }
         let (redo, undo, redo2, dup, del, esc) = ctx.input_mut(|i| {
             (
                 // Ctrl+Shift+Z first, or plain Ctrl+Z would swallow it.
@@ -4151,6 +4276,7 @@ impl eframe::App for Sandbox {
         }
         if let Some(action)=self.supply_panel.show(&ctx,&self.sim,&self.mats,&self.supply_catalog) {self.supply_action(action);}
         self.note_window(&ctx);
+        self.save_window(&ctx);
         self.material_settings_window(&ctx);
         self.animation_window(&ctx, dt as f32);
 
@@ -4192,6 +4318,59 @@ rect wood 90 50 12 20
         assert!(!app.highlights.is_empty(), "the new wood is outlined");
         let (x0, y0, x1, y1) = app.highlights.iter().fold((usize::MAX, usize::MAX, 0, 0), |a, r| (a.0.min(r.0), a.1.min(r.1), a.2.max(r.2), a.3.max(r.3)));
         assert!(x0 >= 80 && x1 <= 110 && y0 >= 40 && y1 <= 72, "only around the change: {:?}", app.highlights);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn ctrl_s(h: &mut Harness<Sandbox>) {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::S);
+        h.run_steps(3);
+    }
+
+    #[test]
+    fn saving_after_play_asks_and_can_keep_the_level_as_built() {
+        let dir = std::env::temp_dir().join(format!("grave-ask-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("level.txt");
+        std::fs::write(&file, "size 120 80\nfill air\nrect stone 0 70 120 10\nrect sand 40 10 10 10\n").unwrap();
+        let mut h = editor();
+        let app = h.state_mut();
+        app.backups = dir.join("backups");
+        app.scene_path = file.display().to_string();
+        app.load_scene();
+        let built = scene::save(&app.sim.snapshot(), &app.mats);
+        // Not played: saves straight away (Ctrl+S works), keeping the hand-written one.
+        ctrl_s(&mut h);
+        assert!(!h.state().save_question);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), built);
+        // Played, paused and played again: the Reset point has moved on, but
+        // the built level is still there to save.
+        for _ in 0..2 {
+            h.state_mut().play();
+            for _ in 0..25 { h.state_mut().step_once(); }
+            h.state_mut().playing = false;
+        }
+        ctrl_s(&mut h);
+        assert!(h.state().save_question, "a played level asks first");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), built, "nothing written yet");
+        h.get_by_label("Save the level as it was before Play").click();
+        h.run_steps(3);
+        assert!(!h.state().save_question);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), built, "the fallen sand isn't saved");
+        ctrl_s(&mut h);
+        h.get_by_label("Save it as it looks now").click();
+        h.run_steps(3);
+        assert_ne!(std::fs::read_to_string(&file).unwrap(), built, "asked for, so it is");
+        ctrl_s(&mut h);
+        assert!(!h.state().save_question, "this is the level now");
+        // Both earlier versions are there, and opening one doesn't touch the file.
+        let list = grave_engine::safe_save::versions(&h.state().backups, &file);
+        assert_eq!(list.len(), 3, "hand-written, as built, and played");
+        let on_disk = std::fs::read_to_string(&file).unwrap();
+        let app = h.state_mut();
+        app.open_earlier(&list[1].1);
+        assert_eq!(scene::save(&app.sim.snapshot(), &app.mats), built);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), on_disk);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

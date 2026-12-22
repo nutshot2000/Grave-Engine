@@ -279,12 +279,24 @@ impl Renderer {
         let air = c3(mats.get(0).color);
         let flicker_frame = world.frame / 3;
 
-        for j in 0..n {
-            let i = at(j);
+        // Every cell only looks at the world, so rows are shared between cores.
+        let share = crate::workers::share(eh, 24) * ew;
+        let jobs: Vec<_> = self.light.chunks_mut(share)
+            .zip(self.self_lit.chunks_mut(share))
+            .zip(self.gas_alpha.chunks_mut(share))
+            .zip(self.gas_col.chunks_mut(share))
+            .zip(self.hot.chunks_mut(share))
+            .zip(self.tmp.chunks_mut(share))
+            .enumerate()
+            .map(|(band, (((((light, self_lit), gas_alpha), gas_col), hot), tmp))| {
+                let (pics, at, start) = (&pics, &at, band * share);
+                move || {
+            for k in 0..tmp.len() {
+            let i = at(start + k);
             if world.flags[i] & crate::world::HIDDEN != 0 {
-                self.light[j] = [0.0; 3];
-                self.self_lit[j] = false;
-                self.tmp[j] = if view.heat { lerp3(air, heat_color(world.temp[i]), 0.8) } else { air };
+                light[k] = [0.0; 3];
+                self_lit[k] = false;
+                tmp[k] = if view.heat { lerp3(air, heat_color(world.temp[i]), 0.8) } else { air };
                 continue;
             }
             let m = mats.get(world.mat[i]);
@@ -374,18 +386,18 @@ impl Renderer {
                 if m.glow > 0.0 {
                     s = (hash(i as u32 ^ flicker_frame.wrapping_mul(7919)) as f32 / u32::MAX as f32) * 2.0 - 1.0;
                 }
-                let k = 1.0 + m.color_variation * s;
-                col = [col[0] * k, col[1] * k, col[2] * k];
+                let vary = 1.0 + m.color_variation * s;
+                col = [col[0] * vary, col[1] * vary, col[2] * vary];
 
                 // Smoke, steam and flames are see-through: remember how much.
                 if m.state == State::Gas && world.mat[i] != crate::material::AIR {
                     let a = m.lifetime.map_or(1.0, |l| (world.life[i] as f32 / l as f32 * 1.6).clamp(0.0, 1.0));
                     if m.glow > 0.0 {
-                        self.gas_alpha[j] = 0.95 * (a * 2.0).min(1.0);
-                        self.gas_col[j] = lerp3([200.0, 30.0, 10.0], col, a);
+                        gas_alpha[k] = 0.95 * (a * 2.0).min(1.0);
+                        gas_col[k] = lerp3([200.0, 30.0, 10.0], col, a);
                     } else {
-                        self.gas_alpha[j] = 0.6 * a;
-                        self.gas_col[j] = col;
+                        gas_alpha[k] = 0.6 * a;
+                        gas_col[k] = col;
                     }
                 }
                 // Things that only last a while fade out as they run out.
@@ -409,7 +421,7 @@ impl Renderer {
                     let flow = flame_noise((i % world.w) as f32 / 3.5, (i / world.w) as f32 / 8. + world.frame as f32 * 0.075);
                     let detail = lerp3([m.color[0] as f32 * 0.55, m.color[1] as f32 * 0.12, m.color[2] as f32 * 0.1], c3(m.color), flow);
                     col = lerp3(col, detail, 0.15);
-                    self.gas_col[j] = lerp3(self.gas_col[j], detail, 0.15);
+                    gas_col[k] = lerp3(gas_col[k], detail, 0.15);
                     emit = col.map(|v| v * m.glow);
                 }
                 // Keep the original fine, irregular flame flicker. Only a
@@ -427,11 +439,11 @@ impl Renderer {
                     emit = [emit[0] + flame[0] * 0.6, emit[1] + flame[1] * 0.6, emit[2] + flame[2] * 0.6];
                 } else if t > 450.0 && m.state != State::Gas && m.glow == 0.0 {
                     // Anything hot enough glows (red hot iron, embers...).
-                    let k = ((t - 450.0) / 700.0).clamp(0.0, 1.0);
+                    let heat = ((t - 450.0) / 700.0).clamp(0.0, 1.0);
                     let hc = hot_color(t);
-                    col = lerp3(col, hc, k * 0.9);
-                    emit = [emit[0] + hc[0] * k * 0.5, emit[1] + hc[1] * k * 0.5, emit[2] + hc[2] * k * 0.5];
-                    self.hot[j] = [hc[0] * k * 0.8, hc[1] * k * 0.8, hc[2] * k * 0.8];
+                    col = lerp3(col, hc, heat * 0.9);
+                    emit = [emit[0] + hc[0] * heat * 0.5, emit[1] + hc[1] * heat * 0.5, emit[2] + hc[2] * heat * 0.5];
+                    hot[k] = [hc[0] * heat * 0.8, hc[1] * heat * 0.8, hc[2] * heat * 0.8];
                 }
             }
             // A wall behind (caves): empty cells show it, dimmed, and smoke
@@ -450,16 +462,20 @@ impl Renderer {
                 if world.mat[i] == crate::material::AIR {
                     col = wall;
                 } else {
-                    col = lerp3(wall, self.gas_col[j], self.gas_alpha[j]);
-                    self.gas_alpha[j] = 0.0;
+                    col = lerp3(wall, gas_col[k], gas_alpha[k]);
+                    gas_alpha[k] = 0.0;
                 }
             }
-            self.light[j] = emit;
+            light[k] = emit;
             // Flames and glowing materials are light themselves; merely hot
             // things (ash, metal) stay dark and add their heat glow on top.
-            self.self_lit[j] = m.glow > 0.0 || world.is_burning(i);
-            self.tmp[j] = col;
+            self_lit[k] = m.glow > 0.0 || world.is_burning(i);
+            tmp[k] = col;
         }
+                }
+            })
+            .collect();
+        crate::workers::run(jobs);
 
         // Hidden cells (under a character's pictures) take the look of
         // whatever is next to them in the row, so a swimmer sits in water,
@@ -607,27 +623,34 @@ impl Renderer {
             let (grey, tan) = ([196.0f32, 203.0, 216.0], [196.0f32, 168.0, 120.0]);
             [0, 1, 2].map(|k| (grey[k] * (1.0 - self.fog_tan) + tan[k] * self.fog_tan) * bright)
         };
-        for o_idx in 0..ww * wh {
+        let mut rgba = std::mem::take(&mut self.rgba);
+        let share = crate::workers::share(wh, 24) * ww;
+        let me = &*self;
+        let jobs: Vec<_> = rgba.chunks_mut(share * 4).enumerate().map(|(band, part)| {
+            let start = band * share;
+            move || {
+        for (k, pixel) in part.chunks_exact_mut(4).enumerate() {
+            let o_idx = start + k;
             // This pixel of the window, its cell in the margin buffers (`i`)
             // and in the world (`wi`).
             let (ox, oy) = (o_idx % ww, o_idx / ww);
             let i = (wy0 + oy - ey0) * ew + (wx0 + ox - ex0);
             let wi = (wy0 + oy) * world.w + wx0 + ox;
             // Empty air shows the backdrop (not flying cells drawn there).
-            let open = backdrop && world.mat[wi] == crate::material::AIR && self.tmp[i] == air;
-            let veil = backdrop && !open && self.gas_alpha[i] > 0.0;
+            let open = backdrop && world.mat[wi] == crate::material::AIR && me.tmp[i] == air;
+            let veil = backdrop && !open && me.gas_alpha[i] > 0.0;
             let c = if open {
-                self.bg[i]
+                me.bg[i]
             } else if veil {
-                lerp3(self.bg[i], self.gas_col[i], self.gas_alpha[i])
+                lerp3(me.bg[i], me.gas_col[i], me.gas_alpha[i])
             } else {
-                self.tmp[i]
+                me.tmp[i]
             };
-            let l = self.light[i];
-            let own = if open { self.bg_glow[i] } else { [0.0; 3] };
+            let l = me.light[i];
+            let own = if open { me.bg_glow[i] } else { [0.0; 3] };
             let (r, g, b) = if view.heat {
                 (c[0], c[1], c[2])
-            } else if self.self_lit[i] {
+            } else if me.self_lit[i] {
                 // Emissive pixels already contain their flame/glow colour.
                 // Bloom lights their surroundings; adding it again here clips
                 // broad fires to a featureless yellow/white rectangle.
@@ -635,24 +658,24 @@ impl Renderer {
             } else if lit {
                 // Sky, sun and lamps light what they fall on; glow adds its
                 // own light and halo; in the air, beams show as a soft haze.
-                let e = self.illum[i];
+                let e = me.illum[i];
                 let gas = mats.get(world.mat[wi]).state == State::Gas;
                 let haze = |k: usize| if gas { (e[k] - amb[k]).max(0.0) * 12.0 } else { 0.0 };
                 // The far backdrop isn't shadowed by the world: it gets the
                 // overall light and the sun; lamps only haze the air in front.
-                let lamp = self.lamp_only[i];
+                let lamp = me.lamp_only[i];
                 let haze = |k: usize| if open { lamp[k] * 30.0 } else { haze(k) };
                 let e = if open { [(amb[0] + sun_full[0]).min(1.0), (amb[1] + sun_full[1]).min(1.0), (amb[2] + sun_full[2]).min(1.0)] } else { e };
                 // Fire and glowing things shine at full strength in the dark,
                 // and their glow lights up what's around them strongly.
-                let e = if self.self_lit[i] { [e[0].max(1.0), e[1].max(1.0), e[2].max(1.0)] } else { e };
-                let far = if dark > 0.05 { self.wide[i] } else { [0.0; 3] };
+                let e = if me.self_lit[i] { [e[0].max(1.0), e[1].max(1.0), e[2].max(1.0)] } else { e };
+                let far = if dark > 0.05 { me.wide[i] } else { [0.0; 3] };
                 // (Capped, so a big fire doesn't wash things out to white.)
                 // Keeping its colour: pale things go orange, not white.
                 let g = [(l[0] * 2.0 + far[0] * 8.0 * dark) / 255.0, (l[1] * 2.0 + far[1] * 8.0 * dark) / 255.0, (l[2] * 2.0 + far[2] * 8.0 * dark) / 255.0];
                 let top = g[0].max(g[1]).max(g[2]);
                 let squeeze = if top > 0.9 { 0.9 / top } else { 1.0 };
-                let hot = self.hot[i];
+                let hot = me.hot[i];
                 let px = |k: usize| c[k] * (e[k] + g[k] * squeeze) + (l[k] * 1.1 + far[k] * 2.5 * dark).min(120.0) + haze(k) + own[k] + hot[k] * dark;
                 (px(0), px(1), px(2))
             } else {
@@ -670,12 +693,15 @@ impl Renderer {
             } else {
                 (r, g, b)
             };
-            let o = o_idx * 4;
-            self.rgba[o] = r.clamp(0.0, 255.0) as u8;
-            self.rgba[o + 1] = g.clamp(0.0, 255.0) as u8;
-            self.rgba[o + 2] = b.clamp(0.0, 255.0) as u8;
-            self.rgba[o + 3] = 255;
+            pixel[0] = r.clamp(0.0, 255.0) as u8;
+            pixel[1] = g.clamp(0.0, 255.0) as u8;
+            pixel[2] = b.clamp(0.0, 255.0) as u8;
+            pixel[3] = 255;
         }
+            }
+        }).collect();
+        crate::workers::run(jobs);
+        self.rgba = rgba;
         // The lightning bolt: a white-hot core with a blue glow either side.
         if !self.bolt.is_empty() {
             let a = self.bolt_alpha;
@@ -732,39 +758,83 @@ pub fn grow(world: &World, (x, y, w, h): (usize, usize, usize, usize), m: usize)
 pub(crate) fn blur(buf: &mut [[f32; 3]], tmp: &mut [[f32; 3]], w: usize, h: usize, r: usize) {
     if w==0||h==0 {return;}
     let norm = 1.0 / (2 * r + 1) as f32;
-    for y in 0..h {
-        let row = &buf[y * w..(y + 1) * w];
-        let mut acc = [0.0f32; 3];
-        for x in 0..=r.min(w - 1) {
-            for c in 0..3 {
-                acc[c] += row[x][c];
-            }
-        }
-        for x in 0..w {
-            for c in 0..3 {
-                tmp[y * w + x][c] = acc[c] * norm;
-            }
-            if x + r + 1 < w {
-                for c in 0..3 {
-                    acc[c] += row[x + r + 1][c];
+    // Across: rows don't touch each other, so cores take some each.
+    let share = crate::workers::share(h, 32) * w;
+    crate::workers::run(tmp[..w * h].chunks_mut(share).zip(buf[..w * h].chunks(share)).map(|(out, rows)| {
+        move || {
+            for (out, row) in out.chunks_mut(w).zip(rows.chunks(w)) {
+                let mut acc = [0.0f32; 3];
+                for v in &row[..=r.min(w - 1)] {
+                    for c in 0..3 {
+                        acc[c] += v[c];
+                    }
+                }
+                for x in 0..w {
+                    for c in 0..3 {
+                        out[x][c] = acc[c] * norm;
+                    }
+                    if x + r + 1 < w {
+                        for c in 0..3 {
+                            acc[c] += row[x + r + 1][c];
+                        }
+                    }
+                    if x >= r {
+                        for c in 0..3 {
+                            acc[c] -= row[x - r][c];
+                        }
+                    }
                 }
             }
-            if x >= r {
-                for c in 0..3 {
-                    acc[c] -= row[x - r][c];
+        }
+    }).collect());
+    // Down: columns don't touch each other either, so each core sweeps a
+    // strip of them, whole rows of the strip at a time (contiguous memory).
+    // Every column adds and subtracts in the same order as one core would,
+    // so the result is exactly the same.
+    let tmp = &tmp[..w * h];
+    let strip = crate::workers::share(w, 64);
+    let mut strips: Vec<Vec<&mut [[f32; 3]]>> = (0..w.div_ceil(strip)).map(|_| Vec::with_capacity(h)).collect();
+    for row in buf[..w * h].chunks_mut(w) {
+        for (s, part) in strips.iter_mut().zip(row.chunks_mut(strip)) {
+            s.push(part);
+        }
+    }
+    crate::workers::run(strips.into_iter().enumerate().map(|(s, mut rows)| {
+        move || {
+            let x0 = s * strip;
+            let wide = rows[0].len();
+            let from = |y: usize| &tmp[y * w + x0..y * w + x0 + wide];
+            let mut sums = vec![[0.0f32; 3]; wide];
+            for y in 0..=r.min(h - 1) {
+                for (s, v) in sums.iter_mut().zip(from(y)) {
+                    for c in 0..3 {
+                        s[c] += v[c];
+                    }
+                }
+            }
+            for y in 0..h {
+                for (o, s) in rows[y].iter_mut().zip(&sums) {
+                    for c in 0..3 {
+                        o[c] = s[c] * norm;
+                    }
+                }
+                if y + r + 1 < h {
+                    for (s, v) in sums.iter_mut().zip(from(y + r + 1)) {
+                        for c in 0..3 {
+                            s[c] += v[c];
+                        }
+                    }
+                }
+                if y >= r {
+                    for (s, v) in sums.iter_mut().zip(from(y - r)) {
+                        for c in 0..3 {
+                            s[c] -= v[c];
+                        }
+                    }
                 }
             }
         }
-    }
-    // Sweep whole rows to keep each read/write contiguous. Every column retains
-    // exactly the same addition/subtraction order as the old strided sweep.
-    let mut sums=vec![[0.0f32;3];w];
-    for y in 0..=r.min(h-1) {for x in 0..w {for c in 0..3 {sums[x][c]+=tmp[y*w+x][c];}}}
-    for y in 0..h {
-        for x in 0..w {for c in 0..3 {buf[y*w+x][c]=sums[x][c]*norm;}}
-        if y+r+1<h {for x in 0..w {for c in 0..3 {sums[x][c]+=tmp[(y+r+1)*w+x][c];}}}
-        if y>=r {for x in 0..w {for c in 0..3 {sums[x][c]-=tmp[(y-r)*w+x][c];}}}
-    }
+    }).collect());
 }
 
 #[cfg(test)]
