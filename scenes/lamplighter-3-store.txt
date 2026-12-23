@@ -1,0 +1,57 @@
+# LAMPLIGHTER 3: the burning store. A race: the fire is real and spreads, the
+# clock runs, something hungry follows, and the bridge burns once you're on it.
+size 600 200
+seed 13
+fill air
+wind 1.5
+sky #1a1c36 #6a4a5c stars
+layer clouds #6c5a78 depth 0.05 y 40 height 18
+layer city #1c1f33 depth 0.4 y 160 height 60 windows
+lighting 0.3 #9080a8
+sun 40 0.3 #e0a890
+
+rect stone 0 160 600 40
+# Straw and timber behind you, already alight
+rect stone 0 100 6 60
+rect straw 10 150 22 10
+rect wood 8 124 26 3
+rect wood 8 124 3 36
+heat rect 10 152 6 8 900
+
+# Crates to climb
+rect wood 120 150 24 10
+rect wood 144 140 26 20
+rect stone 190 148 22 12
+
+# The pit and its plank bridge
+rect air 250 160 56 26
+rect lava 250 180 56 6
+heat rect 250 180 56 6 1100
+rect wood 246 158 64 3
+anchor 246 158 4 3
+anchor 306 158 4 3
+
+# A low wall and the last shelf
+rect brick 370 148 8 12
+rect stone 420 146 40 14
+
+light 24 130 80 strength 1.8 color #ff8a3c flicker 0.4
+light 156 116 54 strength 1.1 color #ffb868 flicker 0.15
+light 278 172 60 strength 1.6 color #ff6a2c flicker 0.3
+light 440 122 54 strength 1.1 color #ffb868 flicker 0.15
+light 556 134 80 strength 1.8 color #ffe0b0
+
+player 62 160 look explorer zoom 2.4 climb 1 reach 6
+
+# --- The game ---------------------------------------------------------------
+goal Save three embers and get out
+count embers 0 of 3 show Embers
+pickup gem 157 128 #ff9a3c : add embers 1
+pickup gem 336 150 #ff9a3c : add embers 1
+pickup gem 440 134 #ff9a3c : add embers 1
+pickup heart 400 150 : heal 40
+rule after 60 show Time left : lose The store came down
+rule after 6 : creature skitter 60 160 ; message Something heard you. Run!
+trigger 300 130 8 28 by player : heat rect 252 158 10 3 900 ; shake 2 ; message The bridge is alight!
+trigger 544 120 24 40 by player if embers >= 3 : finish
+sign 556 112 OUT

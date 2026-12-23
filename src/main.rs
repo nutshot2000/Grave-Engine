@@ -10,7 +10,11 @@ Grave Engine - a 2D material sandbox
 
   grave-engine                      open the sandbox window
   grave-engine scenes/x.txt         open the window with a scene loaded
+  grave-engine --play games/x.game  play a game (or just one scene)
   grave-engine --workshop           open the material asset workshop
+
+  grave-engine --play games/x.game --level 2 --frames 90 --walk 1 --shot shots/p.png
+                                    a picture of the game window (level 0 = title)
 
 Headless (no window), for agents and scripts:
   grave-engine --run scenes/x.txt --frames 600 --shot shots/out.png
@@ -46,6 +50,8 @@ fn main() {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut run = None;
+    let mut play = None;
+    let mut level = 0usize;
     let mut scene = None;
     let mut frames = 600;
     let mut shot = None;
@@ -74,6 +80,8 @@ fn main() {
             }
             "--workshop" => {},
             "--workshop-file" => { let _ = val("--workshop-file"); },
+            "--play" => play = Some(PathBuf::from(val("--play"))),
+            "--level" => level = val("--level").parse().unwrap_or(0),
             "--run" => run = Some(PathBuf::from(val("--run"))),
             "--frames" => frames = val("--frames").parse().unwrap_or(600),
             "--shot" => shot = Some(PathBuf::from(val("--shot"))),
@@ -125,6 +133,15 @@ fn main() {
         if let Some(()) = run_from_copy(&args) {
             return;
         }
+    }
+    if let Some(game) = play {
+        // --shot: a picture of level N of the game after some frames.
+        let picture = shot.map(|file| grave_engine::game_ui::Shot { file, frames: frames.max(1), level, walk });
+        if let Err(e) = grave_engine::game_ui::run(&game, &materials, picture) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
     }
     if let Err(e) = app::run(materials, scene) {
         eprintln!("couldn't open the window: {e}");

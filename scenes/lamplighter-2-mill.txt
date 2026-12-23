@@ -1,0 +1,56 @@
+# LAMPLIGHTER 2: the dry mill. Real water opens the way: taking the key pulls
+# the plug out of the tank, and the gate opens once enough water has run into
+# the basin (`amount water ...`).
+size 480 220
+seed 12
+fill air
+sky #141c38 #3f4a78 stars
+layer mountains #38426c depth 0.12 y 170 height 90 seed 15
+layer forest #1f2b32 depth 0.5 y 172 height 30 seed 3
+lighting 0.28 #7484c0
+sun -25 0.35 #9fb0e0
+
+# The mill: a stone floor with a basin in it
+rect stone 0 170 480 50
+rect air 196 170 68 13
+backwall weathered_wood 100 60 270 110
+backwall stone 196 170 68 13
+rect wood 96 54 278 6
+anchor 96 54 278 6
+
+# The tank, on two posts, with a plug in its floor
+rect iron 200 78 4 34
+rect iron 256 78 4 34
+rect iron 200 110 60 4
+anchor 200 78 60 36
+rect water 204 82 52 28
+rect steel 220 60 2 18
+rect steel 238 60 2 18
+
+# The key's shelf, and the step to it
+rect stone 120 160 20 10
+rect stone 140 150 34 20
+anchor 120 150 54 20
+
+# The gate
+rect stone 336 60 10 110
+anchor 336 60 10 110
+
+light 60 140 60 strength 1.2 color #ffb868 flicker 0.15
+light 157 128 46 strength 1.3 color #ffc890
+light 230 134 56 strength 0.9 color #9fc4ff
+light 341 124 52 strength 1.2 color #ffb868 flicker 0.15
+light 430 140 70 strength 1.6 color #ffd090
+
+player 30 170 look explorer zoom 2.2 climb 1 reach 6
+
+# --- The game ---------------------------------------------------------------
+goal The gate floats up when the basin is full. Find the key to the tank
+count keys 0
+sign 157 122 TANK KEY
+sign 230 70 TANK
+sign 376 134 >
+pickup key 157 140 : add keys 1 ; fill air 224 110 12 4 ; goal Let the basin fill ; message That's the plug out!
+rule when amount water 196 170 68 13 >= 420 : fill air 336 142 10 28 ; shake 2 ; goal The gate is up. Go! ; message The gate floats up!
+trigger 418 130 24 40 by player if keys >= 1 : finish
+sign 430 124 OUT

@@ -32,6 +32,8 @@ pub struct Sim {
     /// Level triggers (see trigger.rs), what they did since the game last
     /// looked (`events`, drain them), and the last checkpoint reached.
     pub triggers: Vec<crate::trigger::Trigger>,
+    /// Counts, pickups, timers, winning and losing (see rules.rs).
+    pub rules: crate::rules::Rules,
     pub events: Vec<crate::trigger::Event>,
     pub checkpoint: Option<(f32, f32)>,
     /// Camera effects asked for by triggers or the game: slow motion, zoom,
@@ -85,6 +87,7 @@ pub struct Snapshot {
     pub upright: Vec<(u64, crate::physics::Balance)>,
     /// Triggers (`by` an object = number N+1) and the last checkpoint.
     pub triggers: Vec<crate::trigger::Trigger>,
+    pub rules: crate::rules::Rules,
     pub checkpoint: Option<(f32, f32)>,
     /// Lighting (lamps `on` an object = its number N+1).
     pub lighting: crate::light::Lighting,
@@ -97,7 +100,7 @@ pub struct Snapshot {
 impl Snapshot {
     /// A snapshot of just a world, with no objects.
     pub fn of_world(world: World) -> Self {
-        Snapshot { supplies: Default::default(), mining: Default::default(), mission: None, pumps: Vec::new(), world, layers: Vec::new(), layer_names: Vec::new(), bodies: Vec::new(), instances: Vec::new(), joints: Vec::new(), follow: None, follow_fire: false, zoom: 0.0, upright: Vec::new(), triggers: Vec::new(), checkpoint: None, lighting: Default::default(), backdrop: Default::default(), weather: Default::default(), actors: Vec::new() }
+        Snapshot { supplies: Default::default(), mining: Default::default(), mission: None, pumps: Vec::new(), world, layers: Vec::new(), layer_names: Vec::new(), bodies: Vec::new(), instances: Vec::new(), joints: Vec::new(), follow: None, follow_fire: false, zoom: 0.0, upright: Vec::new(), triggers: Vec::new(), rules: Default::default(), checkpoint: None, lighting: Default::default(), backdrop: Default::default(), weather: Default::default(), actors: Vec::new() }
     }
 }
 
@@ -110,7 +113,7 @@ impl Sim {
 
     /// Like `new`, with template links for the objects (same order).
     pub fn new_with(world: World, bodies: Vec<BodySpec>, instances: Vec<Option<Instance>>, mats: &Materials) -> Self {
-        let mut sim = Sim { supplies: Default::default(), mining: Default::default(), mission: None, pumps: Vec::new(), physics: Physics::new(world.w, world.h), world, layers: Vec::new(), layer_names: Vec::new(), instances: HashMap::new(), follow: None, follow_fire: false, fire_at: None, zoom: 0.0, triggers: Vec::new(), events: Vec::new(), checkpoint: None, camera: Default::default(), lighting: Default::default(), backdrop: Default::default(), weather: Default::default(), weather_run: Default::default(), weather_view: None, seen: Default::default() };
+        let mut sim = Sim { supplies: Default::default(), mining: Default::default(), mission: None, pumps: Vec::new(), physics: Physics::new(world.w, world.h), world, layers: Vec::new(), layer_names: Vec::new(), instances: HashMap::new(), follow: None, follow_fire: false, fire_at: None, zoom: 0.0, triggers: Vec::new(), rules: Default::default(), events: Vec::new(), checkpoint: None, camera: Default::default(), lighting: Default::default(), backdrop: Default::default(), weather: Default::default(), weather_run: Default::default(), weather_view: None, seen: Default::default() };
         for (b, inst) in bodies.into_iter().zip(instances.into_iter().chain(std::iter::repeat(None))) {
             if let (Some(id), Some(inst)) = (sim.physics.add(&mut sim.world, mats, b), inst) {
                 sim.instances.insert(id, inst);
@@ -269,6 +272,7 @@ impl Sim {
             *y += fy;
         }
         self.weather_view = self.weather_view.map(|(x0, y0, x1, y1)| (x0 + fx, y0 + fy, x1 + fx, y1 + fy));
+        self.rules.shift(dx, dy);
         self.seen = Seen::default();
         for layer in self.layers.iter_mut() {
             layer.shift(dx, dy);
@@ -322,8 +326,9 @@ impl Sim {
         if let Some(m)=self.mission.as_mut(){if let Some(p)=self.physics.player_status(){m.update((p.x,p.y),!p.dead);}}
         for p in &mut self.pumps { p.step(&mut self.world,mats,&self.physics); }
         if !self.triggers.is_empty() {
-            self.run_triggers();
+            self.run_triggers(mats);
         }
+        self.run_rules(mats);
         self.camera.step();
         self.lighting.step();
         self.backdrop.step();
@@ -387,14 +392,15 @@ impl Sim {
     }
 
     /// Set off triggers that something has entered.
-    fn run_triggers(&mut self) {
+    fn run_triggers(&mut self, mats: &Materials) {
         use crate::trigger::By;
         let bodies: Vec<(u64, (f32, f32))> = self.physics.ids().into_iter().filter_map(|id| Some((id, self.physics.centre(id)?))).collect();
         let actors: Vec<(f32, f32)> = self.physics.actor_status().iter().filter(|a|a.creature.is_none()).map(|a| (a.x, a.y)).collect();
         // A trigger is set off by being inside it now, or by having crossed it
         // since last frame (a fast thing can leap right over a thin box).
         let seen = std::mem::take(&mut self.seen);
-        for t in self.triggers.iter_mut() {
+        for n in 0..self.triggers.len() {
+            let t = &self.triggers[n];
             if t.fired && !t.repeat {
                 continue;
             }
@@ -412,19 +418,15 @@ impl Sim {
                 By::Player => actor_in(),
                 By::Any => actor_in().or_else(|| body_in(None)),
             };
-            let inside = who.is_some();
+            let inside = who.is_some() && t.when.as_ref().is_none_or(|test| self.passes(test, mats));
             if inside && !t.occupied {
-                t.fire(&mut self.world, &mut self.events, &mut self.camera, &mut self.lighting, &mut self.backdrop, &mut self.weather, who);
-                t.fired = true;
+                let (actions, centre) = (t.actions.clone(), (t.x + t.w / 2.0, t.y + t.h / 2.0));
+                self.act(mats, &actions, centre, who);
+                self.triggers[n].fired = true;
             }
-            t.occupied = inside;
+            self.triggers[n].occupied = inside;
         }
         self.seen = Seen { bodies: bodies.into_iter().collect(), actors };
-        for e in &self.events {
-            if let crate::trigger::Event::Checkpoint(x, y) = e {
-                self.checkpoint = Some((*x, *y));
-            }
-        }
     }
 
     /// Mark once-only triggers left of `x` as already done (coming back at
@@ -489,7 +491,7 @@ impl Sim {
             Some(id) => index(id).map(|n| l.on = Some(n)).is_some(),
             None => true,
         });
-        Snapshot { supplies: self.supplies.clone(), mining: self.mining.clone(), mission: self.mission.clone(), pumps: self.pumps.iter().filter_map(|p| { let mut p=p.clone(); p.drive=index(p.drive)?; Some(p) }).collect(), world: World::new(0, 0), layers: self.layers.iter_mut().map(|l| l.snapshot()).collect(), layer_names: self.layer_names.clone(), bodies, instances, joints, follow, follow_fire: self.follow_fire, zoom: self.zoom, upright, triggers, checkpoint: self.checkpoint, lighting, backdrop: self.backdrop.clone(), weather: self.weather.clone(), actors }
+        Snapshot { supplies: self.supplies.clone(), mining: self.mining.clone(), mission: self.mission.clone(), pumps: self.pumps.iter().filter_map(|p| { let mut p=p.clone(); p.drive=index(p.drive)?; Some(p) }).collect(), world: World::new(0, 0), layers: self.layers.iter_mut().map(|l| l.snapshot()).collect(), layer_names: self.layer_names.clone(), bodies, instances, joints, follow, follow_fire: self.follow_fire, zoom: self.zoom, upright, triggers, rules: self.rules.clone(), checkpoint: self.checkpoint, lighting, backdrop: self.backdrop.clone(), weather: self.weather.clone(), actors }
     }
 
     /// Put things back exactly as they were (objects aren't nudged out of
@@ -498,7 +500,7 @@ impl Sim {
         let mut world = snap.world.clone();
         world.wake_all(); // restored: look at everything again
         world.sounds.clear(); // (and nothing left to hear from before)
-        let mut sim = Sim { supplies: snap.supplies.clone(), mining: snap.mining.clone(), mission: snap.mission.clone(), pumps: Vec::new(), physics: Physics::new(world.w, world.h), world, layers: Vec::new(), layer_names: Vec::new(), instances: HashMap::new(), follow: None, follow_fire: snap.follow_fire, fire_at: None, zoom: snap.zoom, triggers: Vec::new(), events: Vec::new(), checkpoint: snap.checkpoint, camera: Default::default(), lighting: Default::default(), backdrop: snap.backdrop.clone(), weather: snap.weather.clone(), weather_run: Default::default(), weather_view: None, seen: Default::default() };
+        let mut sim = Sim { supplies: snap.supplies.clone(), mining: snap.mining.clone(), mission: snap.mission.clone(), pumps: Vec::new(), physics: Physics::new(world.w, world.h), world, layers: Vec::new(), layer_names: Vec::new(), instances: HashMap::new(), follow: None, follow_fire: snap.follow_fire, fire_at: None, zoom: snap.zoom, triggers: Vec::new(), rules: snap.rules.clone(), events: Vec::new(), checkpoint: snap.checkpoint, camera: Default::default(), lighting: Default::default(), backdrop: snap.backdrop.clone(), weather: snap.weather.clone(), weather_run: Default::default(), weather_view: None, seen: Default::default() };
         sim.layers = snap.layers.iter().map(|s| Sim::restore(s,mats)).collect();
         sim.layer_names = snap.layer_names.clone();
         let links = snap.instances.iter().cloned().chain(std::iter::repeat(None));

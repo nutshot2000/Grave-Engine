@@ -1,0 +1,8 @@
+# A Grave Engine game: which levels to play, in order (see src/game.rs).
+title = Lamplighter
+about = Carry the last embers home before the night wins.
+lives = 0
+tools = no
+level = scenes/lamplighter-1-road.txt | The night road
+level = scenes/lamplighter-2-mill.txt | The dry mill
+level = scenes/lamplighter-3-store.txt | The burning store

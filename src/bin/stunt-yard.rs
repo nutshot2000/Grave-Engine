@@ -163,6 +163,7 @@ impl Game {
    grave_engine::trigger::Event::Checkpoint(x,_)=>if x>self.checkpoint {self.checkpoint=x;},
    grave_engine::trigger::Event::Score(n)=>self.score=(self.score as i64+n).max(0) as u32,
    grave_engine::trigger::Event::Finish=>self.finish(),
+   grave_engine::trigger::Event::Lose(_)=>{},
   }}
  }
  fn finish(&mut self) {

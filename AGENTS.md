@@ -138,6 +138,10 @@ Top level: `src/` (engine, editor in `app.rs`, games in `bin/`), `materials/`, `
 | `src/sim.rs` | `Sim` = world + physics + template links + camera follow; `Snapshot` for reset/undo/rewind/save |
 | `src/scene.rs` | scene text format: load and save (format reference at the top of the file) |
 | `src/edit.rs` | editor operations: regions, clipboard, transforms, undo `History`, rewind `Timeline` |
+| `src/rules.rs` | **Rules**: what makes a level a game, as scene text: `goal`, `count`, `pickup`, `sign`, `rule when/after/every ... : ACTIONS`; winning and losing (`Rules::result`). `Sim::act` does every action (triggers and rules share them). Tests can ask about real cells (`amount water X Y W H >= N`, `burning ...`) |
+| `src/game.rs` | **Game files** (`games/NAME.game`): title, lives, levels in order; `Game` plays them without a window (title, pause, won, lost, progress in `saves/games/`). `check_level` says in plain words why a level can't be won |
+| `src/game_ui.rs` | The window that plays a game, and the drawing it shares with the editor (`Characters`, pickups, signs, goal, counts) |
+| `src/app/game_maker.rs` | The editor's 🎮 Game window and the Events tab's Game rules |
 | `src/safe_save.rs` | **Safe saving**: `save(backups, file, text)` copies the old file to `saves/backups/` (git-ignored, last 30 per scene), then swaps the new one in whole; if the backup fails nothing is written. The editor's Save (button, Ctrl+S) uses it. Once a level has been played (`Sandbox::played`) Save asks: the level as built (`built_level()`, kept in `before_play` even when pausing and playing again moves the Reset point) or as it looks now. File > Earlier versions shows an old one (undoable; the file changes only on Save) |
 | `src/workers.rs` | Helper threads that stay ready: `workers::run(jobs)` shares jobs between cores, results in order (jobs may call `run` themselves). Use it instead of `thread::scope` in per-frame code (starting threads costs ~0.5 ms). `world.rs`'s `run_bands` and the renderer use it |
 | `src/template.rs` | reusable objects (`templates/*.txt`), copies that update when the template changes |
@@ -265,6 +269,27 @@ sound, active simulation regions, regression scenes, contact inspector.
 includes riding the whole course).
 
 ## Workflows
+
+### Make a game (no code)
+
+Prefer this over a new program in `src/bin/`: only write one when a game needs
+something rules can't say, and first ask if the missing piece belongs in
+`rules.rs`/`trigger.rs`, where every game gets it.
+1. Build each level as a scene with a `player`. Add a `goal`, things to do and
+   a way to `finish` (all lines and actions: top of `src/rules.rs` and
+   `src/trigger.rs`). `scenes/lamplighter-*.txt` are three small examples:
+   collecting, real water opening a gate, a race with fire and a clock.
+2. List the levels in `games/NAME.game` (top of `src/game.rs`) and copy
+   `Play/Lamplighter.cmd` for a launcher. The editor's 🎮 Game window does both.
+3. Check it: `tests/games.rs` loads every game in `games/` and runs
+   `check_level`; `lamplighter_can_be_finished` shows how to have a simple
+   walker finish a game. Look at it with
+   `grave-engine --no-copy --play games/x.game --level 2 --frames 90 --walk 1 --shot shots/p.png`
+   (this opens the window for a moment; `--run` pictures don't show pickups or numbers).
+- The owner's way: 🎮 Game > Goals and rules: click a coin, click in the level,
+  place the way out, ▶ Try this level.
+- A checkpoint moves where the player comes back to. `lives = 0` = no limit.
+- Pickups aren't cells: they don't fall or burn.
 
 ### Controls for a game (keyboard + controller)
 

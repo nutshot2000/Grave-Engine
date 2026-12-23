@@ -1,0 +1,58 @@
+# LAMPLIGHTER 1: the night road. The first level of a small example game made
+# only from scene text (games/lamplighter.game). It teaches walking, jumping
+# and collecting: every ember found opens the gate.
+size 560 190
+seed 11
+fill air
+sky #16203f #4b5686 stars
+layer clouds #7884b0 depth 0.05 y 34 height 16
+layer mountains #3d4874 depth 0.12 y 150 height 80 snow seed 5
+layer forest #233038 depth 0.5 y 152 height 34 seed 8
+lighting 0.3 #6f80bc
+sun 30 0.4 #a3b2e2
+
+# The road, with a pond across it
+rect dirt 0 150 560 40
+rect stone 0 158 560 32
+rect stone 252 150 6 22
+rect stone 284 150 6 22
+rect water 258 153 26 13
+rect stone 258 166 26 8
+rect cobblestone 0 150 252 2
+rect cobblestone 290 150 270 2
+
+# Old steps: hop up, hop down
+rect stone 110 142 60 8
+rect stone 126 134 28 8
+anchor 110 134 60 16
+
+# A fallen beam to jump, and a shelf with an ember
+rect weathered_wood 336 143 16 7
+rect stone 372 138 26 12
+
+# The gatehouse
+rect brick 452 84 10 66
+rect brick 440 78 34 6
+anchor 440 78 34 72
+asset ../assets/workshop/west_dry_tree.asset 205 122
+
+light 40 128 60 strength 1.3 color #ffb868 flicker 0.15
+light 140 118 50 strength 1.1 color #ffb868 flicker 0.15
+light 457 100 56 strength 1.2 color #ffb868 flicker 0.15
+light 520 124 70 strength 1.6 color #ffd090
+
+player 30 150 look explorer zoom 2.4 climb 1 reach 6
+
+# --- The game ---------------------------------------------------------------
+goal Gather every ember, then go through the gate
+count embers 0 of 5 show Embers
+sign 50 112 A / D to walk
+sign 100 124 SPACE to jump
+pickup gem 80 142 #ff9a3c : add embers 1
+pickup gem 140 124 #ff9a3c : add embers 1
+pickup gem 271 134 #ff9a3c : add embers 1 ; message Mind the water. Space swims up, too.
+pickup gem 385 128 #ff9a3c : add embers 1
+pickup gem 425 142 #ff9a3c : add embers 1
+rule when embers >= 5 : fill air 452 122 10 28 ; shake 2 ; message The gate is open!
+trigger 508 110 24 40 by player : finish
+sign 520 104 HOME

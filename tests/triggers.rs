@@ -81,7 +81,7 @@ fn bad_trigger_lines_say_what_is_wrong() {
 fn a_fast_thing_cannot_leap_over_a_thin_trigger() {
     use grave_engine::trigger::{Action, Trigger, By};
     // The box is 2 cells wide; a thing moving 20 cells a step is never inside it.
-    let t = Trigger { x: 45.0, y: 30.0, w: 2.0, h: 20.0, by: By::Any, repeat: false, actions: vec![Action::Score(1)], fired: false, occupied: false };
+    let t = Trigger { x: 45.0, y: 30.0, w: 2.0, h: 20.0, by: By::Any, repeat: false, when: None, actions: vec![Action::Score(1)], fired: false, occupied: false };
     assert!(!t.contains(40.0, 41.0) && !t.contains(60.0, 41.0));
     assert!(t.crossed((40.0, 41.0), (60.0, 41.0)), "the path goes through it");
     assert!(!t.crossed((40.0, 10.0), (60.0, 10.0)), "above it, no");

@@ -79,6 +79,11 @@ mod vehicle;
 pub use actor::{ActorSpec, ActorStatus, Controls, ClimbSettings, LedgeHold, MobilitySettings, Posture, Soak, Jetpack, Rope, grapple_target, SurfaceWalker, surface_advance, surface_rotate, surface_tangent};
 pub use vehicle::{Balance, WheelContact};
 
+/// How wide a character's body is, in cells.
+pub fn actor_width() -> usize {
+    actor::W
+}
+
 /// How tall a character's body is, in cells.
 pub fn actor_height() -> usize {
     actor::H

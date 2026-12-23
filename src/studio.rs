@@ -34,6 +34,12 @@ pub enum Placement {
     Event,
     EventTarget,
     Light,
+    /// Game things (app/game_maker.rs).
+    Pickup,
+    WayOut,
+    Start,
+    Sign,
+    RuleSpot,
 }
 #[derive(Clone)]
 pub struct LightSettings {

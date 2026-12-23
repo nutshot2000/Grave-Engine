@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 mod studio_ui;
 mod animation_ui;
+mod game_maker;
 use crate::studio::{Studio,Tab};
 use grave_engine::assemblies;
 
@@ -89,6 +90,7 @@ enum Clipboard {
 
 struct Sandbox {
     animation_editor: animation_ui::AnimationEditor,
+    maker: game_maker::GameMaker,
     studio: Studio,
     workshop:crate::workshop::Workshop,
     mats: Materials,
@@ -156,7 +158,7 @@ struct Sandbox {
     renderer: Renderer,
     texture: Option<TextureHandle>,
     /// Character animation frames uploaded to the GPU: (look folder, animation, frame).
-    look_textures: std::collections::HashMap<(PathBuf, String, usize), TextureHandle>,
+    characters: grave_engine::game_ui::Characters,
     tool: Tool,
     brush_mat: MatId,
     brush_size: i32,
@@ -285,7 +287,7 @@ fn is_undertow_scene(path: &Path) -> bool {
 fn scene_group(path: &Path) -> &'static str {
     let name = path.file_stem().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
-    if name == "cave-expedition" || is_cinderwell_scene(path) || is_undertow_scene(path) || has(&["stunt-yard", "mountain-run", "ember-rise", "racer", "red-mesa"]) {
+    if name == "cave-expedition" || is_cinderwell_scene(path) || is_undertow_scene(path) || has(&["lamplighter", "stunt-yard", "mountain-run", "ember-rise", "racer", "red-mesa"]) {
         "Games & levels"
     } else if has(&["lab", "test", "trial", "elemental-creatures", "kimodo", "player", "forces", "objects", "elements", "templates", "imports", "imported", "machine", "studio", "workshop", "props"]) {
         "Labs & tests"
@@ -484,7 +486,8 @@ impl Sandbox {
             view: View::default(),
             renderer: Renderer::default(),
             texture: None,
-            look_textures: Default::default(),
+            characters: Default::default(),
+            maker: Default::default(),
             tool: Tool::Select,
             brush_mat,
             brush_size: 6,
@@ -802,6 +805,14 @@ impl Sandbox {
             self.sim.lighting.lights.push(lamp);
             self.history.commit(&mut self.sim);
             self.say("Lamp placed: change it in 💡 Lighting");
+            ui.close();
+        }
+        if ui.button("🏃 Player starts here").clicked() {
+            self.place_start((x, y));
+            ui.close();
+        }
+        if ui.button("★ Put a pickup here").on_hover_text("Something to collect: choose what in the Events tab").clicked() {
+            self.place_pickup((x, y));
             ui.close();
         }
         // The material right here (an object's cell, or scenery).
@@ -2302,6 +2313,7 @@ impl Sandbox {
         if self.explorer_play()&&self.vent_held {self.sim.vent_gas(&self.mats,&self.supply_catalog,self.drill_aim);}
         self.sim.aim_tool(self.drill_aim,self.explorer_play(),self.drill_held);
         self.sim.step(&self.mats);
+        self.sim.events.clear(); // (messages are shown by the rules)
         // Large expedition snapshots copy the whole map. Keep rewind, sampled twice a second.
         let cadence = if self.explorer_play() && self.sim.world.mat.len() >= 512 * 512 {
             self.timeline.every.max(30)
@@ -2521,6 +2533,9 @@ impl Sandbox {
             ui.menu_button("🏞 Background", |ui| self.look_menu(ui, "background", Self::background_menu)).response.on_hover_text("Sky colours and the layers of scenery behind the world");
             ui.menu_button("☁ Weather", |ui| self.look_menu(ui, "weather", Self::weather_menu)).response.on_hover_text("Snow, rain, hail, sandstorms, fog, wind gusts, lightning");
             ui.separator();
+            if ui.selectable_label(self.maker.open, "🎮 Game").on_hover_text("Turn levels into a game: what to do, how to win, which levels come in what order").clicked() {
+                self.maker.open = !self.maker.open;
+            }
             if ui.button("Asset workshop").on_hover_text("Draw props and machines from real materials, with moving parts").clicked() {
                 self.playing = false;
                 self.workshop.open = true;
@@ -3731,85 +3746,24 @@ Click to mute. The volume is in the View menu.")
         self.draw_hud(&painter, outer);
     }
 
-    /// Characters with a look are drawn as their (sharp, full resolution)
-    /// animation frames, on top of the world.
+    /// Characters, pickups and signs, sharp on top of the world.
     fn draw_characters(&mut self, ui: &egui::Ui, painter: &egui::Painter, origin: Pos2, scale: f32) {
-        let body_h = grave_engine::physics::actor_height();
-        for a in self.sim.physics.actor_status() {
-            if let Some(c)=&a.creature {
-                if !a.dead {
-                    let normal=a.surface.map_or((0.,-1.),|s|s.normal);let center=(a.x,a.y+(16.-a.body_height)*0.5);let gap=c.species.height*0.5+3.;
-                    let at=origin+Vec2::new((center.0+normal.0*gap)*scale,(center.1+normal.1*gap)*scale);let width=(12.0*scale).max(35.0);
-                    let (label,align)=if normal.1>0.5 {(at+Vec2::new(0.,7.),egui::Align2::CENTER_TOP)}else if normal.0.abs()>0.5 {(at+Vec2::new(normal.0*(width*0.5+5.),0.),if normal.0<0. {egui::Align2::RIGHT_CENTER}else{egui::Align2::LEFT_CENTER})}else{(at-Vec2::new(0.,7.),egui::Align2::CENTER_BOTTOM)};
-                    let r=Rect::from_center_size(at,Vec2::new(width,4.0));painter.rect_filled(r,1.0,Color32::from_black_alpha(180));let mut fill=r;fill.set_width(width*(a.health/c.species.health).clamp(0.0,1.0));painter.rect_filled(fill,1.0,if c.mood==grave_engine::creatures::Mood::Windup {Color32::from_rgb(255,95,60)}else{Color32::from_rgb(185,155,95)});
-                    painter.text(label,align,format!("{} · {}",c.label(),c.mood.name()),egui::FontId::proportional(12.0),if c.mood==grave_engine::creatures::Mood::Windup {Color32::LIGHT_RED}else{Color32::from_rgb(220,205,165)});
-                }
-                continue;
-            }
-            // Soaked (water, oil) or on fire: an icon over the head says so.
-            if let Some(s) = a.soak
-                && !a.dead
-            {
-                let head = origin + Vec2::new(a.x * scale, (a.y - body_h as f32 / 2.0 - 3.5) * scale);
-                let r = (scale * 1.6).clamp(5.0, 11.0);
-                if s.burning {
-                    let f = (self.sim.world.frame / 3 % 2) as u8;
-                    painter.circle_filled(head, r * 1.15, Color32::from_rgb(255, 120 + 60 * f, 20));
-                    painter.text(head, egui::Align2::CENTER_CENTER, "🔥", egui::FontId::proportional(r * 1.6), Color32::from_rgb(255, 240, 200));
-                } else {
-                    let c = self.mats.get(s.liquid).color;
-                    let alpha = (90.0 + 165.0 * s.amount) as u8;
-                    // A drop: a circle with a point on top.
-                    let col = Color32::from_rgba_unmultiplied(c[0].saturating_add(40), c[1].saturating_add(40), c[2].saturating_add(40), alpha);
-                    painter.add(egui::Shape::convex_polygon(vec![head + Vec2::new(0.0, -r * 1.7), head + Vec2::new(r * 0.86, -r * 0.5), head + Vec2::new(-r * 0.86, -r * 0.5)], col, egui::Stroke::NONE));
-                    painter.circle(head, r, col, egui::Stroke::new(1.0, Color32::from_white_alpha(alpha / 2)));
-                }
-            }
-            let Some(look) = &a.look else { continue };
-            let (frame, label, index) = look.sample(&a.anim, a.anim_time, a.blend.as_ref());
-            let key = (look.dir.clone(), label.to_string(), index);
-            let tex = self.look_textures.entry(key).or_insert_with(|| {
-                let img = egui::ColorImage::from_rgba_unmultiplied([frame.w, frame.h], &frame.rgba);
-                ui.ctx().load_texture(format!("{}/{}/{index}", look.name, a.anim), img, TextureOptions::LINEAR)
-            });
-            let base_cpp = look.cells_per_px(body_h);
-            let cpp = base_cpp * frame.scale;
-            let feet = a.y + body_h as f32 / 2.0 + a.visual_offset.1;
-            let left = a.x + a.visual_offset.0 - frame.w as f32 * cpp / 2.0;
-            let top = feet - look.feet * base_cpp;
-            let r = Rect::from_min_size(
-                origin + Vec2::new(left * scale, top * scale),
-                Vec2::new(frame.w as f32 * cpp * scale, frame.h as f32 * cpp * scale),
-            );
-            let mirror = (a.facing < 0.0) == look.faces_right;
-            let uv = if mirror {
-                Rect::from_min_max(Pos2::new(1.0, 0.0), Pos2::new(0.0, 1.0))
-            } else {
-                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0))
-            };
-            // Hurt: flash red.
-            let tint = if a.hurt_by.is_some() && !a.dead && (self.sim.world.frame / 5).is_multiple_of(2) {
-                Color32::from_rgb(255, 150, 150)
-            } else if let Some(s) = a.soak {
-                // Soaked: tinted towards the liquid and darker; on fire, flickering orange.
-                if s.burning {
-                    let f = (self.sim.world.frame / 3 % 2) as f32;
-                    Color32::from_rgb(255, (170.0 + 40.0 * f) as u8, 110)
-                } else {
-                    let c = self.mats.get(s.liquid).color;
-                    let k = 0.45 * s.amount;
-                    let mix = |v: u8| ((255.0 * (1.0 - k) + v as f32 * k) * (1.0 - 0.2 * s.amount)) as u8;
-                    Color32::from_rgb(mix(c[0]), mix(c[1]), mix(c[2]))
-                }
-            } else {
-                Color32::WHITE
-            };
-            painter.image(tex.id(), r, uv, tint);
-        }
+        grave_engine::game_ui::draw_things(painter, &self.sim, origin, scale);
+        self.characters.draw(ui.ctx(), painter, &self.sim, &self.mats, origin, scale);
     }
 
     /// The player's health and breath, top left of the view.
     fn draw_hud(&self, painter: &egui::Painter, outer: Rect) {
+        if !self.sim.rules.is_empty() || self.sim.rules.message.is_some() {
+            grave_engine::game_ui::draw_rules(painter, outer, &self.sim);
+            if let Some(r) = &self.sim.rules.result {
+                let (text, color) = match r {
+                    grave_engine::rules::Outcome::Won => ("LEVEL COMPLETE".to_string(), Color32::from_rgb(255, 214, 120)),
+                    grave_engine::rules::Outcome::Lost(why) => (format!("LEVEL LOST  {why}"), Color32::from_rgb(255, 130, 110)),
+                };
+                painter.text(outer.center() - Vec2::new(0.0, outer.height() * 0.2), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(34.0), color);
+            }
+        }
         let Some(p) = self.sim.physics.player_status() else { return };
         if self.explorer_play() {grave_engine::cave_ui::hud(painter,outer,&self.sim,&self.mats,&self.supply_catalog,self.input.controller().is_some());return;}
         let at = outer.min + Vec2::new(12.0, 12.0);
@@ -4277,6 +4231,7 @@ impl eframe::App for Sandbox {
         if let Some(action)=self.supply_panel.show(&ctx,&self.sim,&self.mats,&self.supply_catalog) {self.supply_action(action);}
         self.note_window(&ctx);
         self.save_window(&ctx);
+        self.game_window(&ctx);
         self.material_settings_window(&ctx);
         self.animation_window(&ctx, dt as f32);
 
@@ -4434,6 +4389,11 @@ body rect wood 40 60 20 10
         h.run_steps(2);
     }
 
+    fn click(h: &mut Harness<Sandbox>, p: Pos2) {
+        press(h, p, true);
+        press(h, p, false);
+    }
+
     /// Press at `a`, move to `b` in a few steps, let go.
     fn drag(h: &mut Harness<Sandbox>, a: Pos2, b: Pos2) {
         press(h, a, true);
@@ -4550,6 +4510,90 @@ body rect wood 40 60 20 10
         let app = h.state();
         let id = app.mats.id(name).unwrap();
         app.sim.world.mat.iter().filter(|&&m| m == id).count()
+    }
+
+    #[test]
+    fn a_level_becomes_a_game_with_clicks_alone() {
+        use grave_engine::game;
+        use grave_engine::rules::Outcome;
+        let mut h = editor();
+        {
+            let app = h.state_mut();
+            let (sim, p) = scene::load("size 300 150\nfill air\nrect stone 0 120 300 30\n", &app.mats, None).into_sim(&app.mats);
+            assert!(p.is_empty());
+            app.sim = sim;
+            app.studio.tab = Tab::Events;
+            app.maker.open = true;
+        }
+        h.run_steps(3);
+        assert_eq!(game::check_level(&h.state().sim).len(), 2);
+        h.get_by_label_contains("There is no player");
+        // The player drops to the ground under the click.
+        h.get_by_label_contains("Choose where the player starts").click();
+        h.run_steps(2);
+        h.state_mut().maker.open = false;
+        let p = at(&h, 40.0, 90.0);
+        click(&mut h, p);
+        let a = h.state().sim.physics.player_status().unwrap();
+        assert!((a.x - 40.0).abs() < 2.5 && (a.y - 112.0).abs() < 1.5, "{} {}", a.x, a.y);
+        // Two gems, one after the other, and the way out that needs both.
+        h.get_by_label("Pick gem").click();
+        h.run_steps(2);
+        for x in [80.0, 120.0] {
+            let p = at(&h, x, 112.0);
+            click(&mut h, p);
+        }
+        h.get_by_label_contains("Place the way out").click();
+        h.run_steps(2);
+        let p = at(&h, 200.0, 100.0);
+        click(&mut h, p);
+        let s = &h.state().sim;
+        assert_eq!((s.rules.pickups.len(), s.rules.counts[0].of, s.triggers[0].when.as_ref().unwrap().n), (2, Some(2), 2));
+        assert!(game::check_level(s).is_empty(), "{:?}", game::check_level(s));
+        // A third gem: the way out waits for it too. Undo takes it away again.
+        h.get_by_label("Pick gem").click();
+        h.run_steps(2);
+        let p = at(&h, 150.0, 112.0);
+        click(&mut h, p);
+        assert_eq!(h.state().sim.triggers[0].when.as_ref().unwrap().n, 3);
+        h.state_mut().undo();
+        h.run_steps(2);
+        let s = &h.state().sim;
+        assert_eq!((s.rules.pickups.len(), s.rules.counts[0].of, s.triggers[0].when.as_ref().unwrap().n), (2, Some(2), 2));
+        // Play it: walking right collects both and wins.
+        let app = h.state_mut();
+        app.studio.placement = None;
+        app.sim.physics.set_controls(grave_engine::physics::Controls { walk: 1.0, ..Default::default() });
+        for _ in 0..400 { app.step_once(); }
+        assert_eq!((app.sim.rules.count("gems"), app.sim.rules.result.clone()), (Some(2), Some(Outcome::Won)));
+        app.reset();
+        assert_eq!((app.sim.rules.count("gems"), app.sim.rules.pickups.len(), app.sim.rules.result.clone()), (Some(0), 2, None));
+    }
+
+    #[test]
+    fn rules_can_be_added_from_the_lists_and_written_by_hand() {
+        let mut h = editor();
+        h.set_size(Vec2::new(1500.0, 1800.0));
+        h.state_mut().studio.tab = Tab::Events;
+        h.run_steps(3);
+        h.state_mut().maker.rule_for_tests(2, 1);
+        h.run_steps(3);
+        h.get_by_label("Add rule").click();
+        h.run_steps(3);
+        assert_eq!(h.state().sim.rules.rules[0].to_line(), "rule after 60 show Time left : lose Out of time");
+        h.get_by_label_contains("After 60 seconds: the level is lost");
+        h.state_mut().maker.write_for_tests("goal Hello\nrule every 5 : drop stone 1 2 3 4\nrule when nope > 3 : finish");
+        h.get_by_label("Write rules by hand").click();
+        h.run_steps(20);
+        h.get_by_label("Use these").click();
+        h.run_steps(2);
+        h.get_by_label_contains("nothing is called `nope`");
+        assert_eq!(h.state().sim.rules.rules.len(), 1, "nothing changed yet");
+        h.state_mut().maker.write_for_tests("goal Hello\nrule every 5 : drop stone 1 2 3 4");
+        h.run_steps(2);
+        h.get_by_label("Use these").click();
+        h.run_steps(2);
+        assert_eq!((h.state().sim.rules.goal.as_str(), h.state().sim.rules.rules.len()), ("Hello", 1));
     }
 
     #[test]

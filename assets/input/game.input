@@ -1,0 +1,21 @@
+# Controls for games played from a game file (games/*.game): keyboard, mouse
+# and controller. Edit freely; every name is listed at the top of src/input.rs.
+walk = keys D A, keys ArrowRight ArrowLeft, stick LeftX, pads Right Left
+jump = key Space, key W, key ArrowUp, pad A
+thrust = key Space, key W, pad A
+drop = key S, key ArrowDown, pad X
+crouch = key S, key ArrowDown, key C, pad X
+roll = key Shift, key X, pad B
+
+# Only in games with `tools = yes` (or a player with a rope).
+tool = mouse Primary, key E, pad RT
+tool_next = key Q, pad LB, pad RB
+aim_x = keys L J, stick RightX
+aim_y = keys K I, stick RightY
+grapple = mouse Secondary, pad LT
+reel = pads Up Down
+vent = key V, pad RStick
+
+pause = key Escape, key P, pad Start
+confirm = key Enter, pad A
+restart = key R, pad Y

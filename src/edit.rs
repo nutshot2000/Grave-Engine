@@ -369,6 +369,7 @@ impl History {
         let after = sim.snapshot();
         let step = if before.actors != after.actors
             || before.triggers != after.triggers
+            || before.rules != after.rules
             || before.world.ambient != after.world.ambient
             || (before.world.w, before.world.h) != (after.world.w, after.world.h)
             || before.pumps != after.pumps
@@ -574,6 +575,7 @@ pub fn freeze(world: &mut World, spec: &BodySpec) {
 struct Moment {
     size: (usize, usize),
     triggers: Vec<crate::trigger::Trigger>,
+    rules: crate::rules::Rules,
     checkpoint: Option<(f32, f32)>,
     lighting: crate::light::Lighting,
     weather: crate::weather::Weather,
@@ -745,7 +747,7 @@ impl Timeline {
         }
         let moment = Moment {
             size, keyframe, cells, frame: w.frame, ambient: w.ambient, wind: w.wind,
-            turbulence: w.turbulence, flying: w.flying.clone(), triggers: snap.triggers,
+            turbulence: w.turbulence, flying: w.flying.clone(), triggers: snap.triggers, rules: snap.rules,
             checkpoint: snap.checkpoint, lighting: snap.lighting, weather: snap.weather,
             backdrop: snap.backdrop, pumps: snap.pumps, upright: snap.upright,
             supplies: snap.supplies, mining: snap.mining, mission: snap.mission,
@@ -832,6 +834,7 @@ impl Timeline {
         snap.mining = m.mining.clone();
         snap.mission = m.mission.clone();
         snap.triggers = m.triggers.clone();
+        snap.rules = m.rules.clone();
         snap.checkpoint = m.checkpoint;
         snap.lighting = m.lighting.clone();
         snap.weather = m.weather.clone();

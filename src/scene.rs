@@ -49,6 +49,13 @@
 //! # Triggers: a box that does things when something enters (see trigger.rs)
 //! trigger 1535 150 10 60 by bike : heat circle 1508 205 8 1200 ; message DEMOLITION CHARGE!
 //! trigger 1340 100 10 120 by bike : checkpoint ; score 500
+//!
+//! # Rules: goals, things to collect, timers, winning and losing (see rules.rs)
+//! goal Collect every coin, then reach the door
+//! count coins 0 of 5 show Coins
+//! pickup coin 120 200 : add coins 1
+//! rule when coins >= 5 : fill air 400 200 6 30 ; message The door is open!
+//! rule after 90 show Time left : lose Too slow!
 //! heat circle 120 250 6 900    # set temperature (°C) in a circle
 //! heat rect 0 0 10 10 -40      # ...or in a rectangle
 //! legend . air                 # grid characters
@@ -121,6 +128,7 @@ pub struct Loaded {
     pub upright: Vec<(usize, crate::physics::Balance)>,
     /// Triggers (`by` an object = its number N+1, like joints).
     pub triggers: Vec<crate::trigger::Trigger>,
+    pub rules: crate::rules::Rules,
     /// Lighting (lamps `on` an object = its number N+1).
     pub lighting: crate::light::Lighting,
     pub backdrop: crate::backdrop::Backdrop,
@@ -242,6 +250,8 @@ impl Loaded {
         sim.supplies = self.supplies;
         sim.mining = self.mining;
         sim.mission = self.mission;
+        sim.rules = self.rules;
+        problems.extend(crate::rules::mistakes(&sim.rules, &self.triggers, mats));
         sim.sync_carried_samples();
         sim.lighting = self.lighting;
         sim.backdrop = self.backdrop;
@@ -394,6 +404,7 @@ fn load_depth(text: &str, mats: &Materials, base: Option<&Path>, allow_place: bo
     let mut follow_fire: Option<f32> = None;
     let mut upright: Vec<(usize, crate::physics::Balance)> = Vec::new();
     let mut triggers: Vec<crate::trigger::Trigger> = Vec::new();
+    let mut rules = crate::rules::Rules::default();
     let mut mission: Option<crate::mission::Mission> = None;
     let mut mining=crate::mining::Mining::default();
     let mut supplies=crate::supplies::Supplies::default();
@@ -731,6 +742,7 @@ fn load_depth(text: &str, mats: &Materials, base: Option<&Path>, allow_place: bo
                     Err(e) => err(e),
                 }
             }
+            "goal" | "count" | "pickup" | "sign" | "rule" | "progress" => if let Err(e) = rules.read(line) { err(e); },
             "trigger" => {
                 let (head, actions) = line.split_once(':').unwrap_or((line, ""));
                 let head: Vec<&str> = head.split_whitespace().collect();
@@ -1407,7 +1419,7 @@ fn load_depth(text: &str, mats: &Materials, base: Option<&Path>, allow_place: bo
     for (i, inst) in placed {
         instances[i] = Some(inst);
     }
-    Loaded { supplies, mining, mission, pumps, outside_temperature, layers, world, bodies, problems, heated, instances, joints, follow, follow_fire, upright, triggers, lighting, backdrop, weather, actors, player_zoom }
+    Loaded { supplies, mining, mission, pumps, outside_temperature, layers, world, bodies, problems, heated, instances, joints, follow, follow_fire, upright, triggers, rules, lighting, backdrop, weather, actors, player_zoom }
 }
 
 /// Fill each column from `top(x)` down to `bottom` (exclusive), for x in
@@ -1731,6 +1743,7 @@ pub fn save(snap: &Snapshot, mats: &Materials) -> String {
         out.push_str(&t.to_line(&by));
         out.push('\n');
     }
+    out.push_str(&snap.rules.to_lines());
     if let Some((x, y)) = snap.checkpoint {
         out.push_str(&format!("# Last checkpoint reached: {x} {y}\n"));
     }

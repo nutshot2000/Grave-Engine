@@ -422,8 +422,10 @@ impl Physics {
     pub fn move_actor(&mut self, index: usize, x: f32, y: f32) {
         let Some(a) = self.actors.get_mut(index) else { return };
         let rb = &mut self.set[a.handle];
+        if a.spec.ledge.is_some() { ledge::release(a, rb); }
         rb.set_translation(Vector::new(x * CELL, y * CELL), true);
         rb.set_linvel(Vector::new(0.0, 0.0), true);
+        a.v_before = rb.linvel(); // (stopping like this isn't a crash)
         if let Some(s) = a.spec.surface.as_mut() {
             s.attached = false;
             s.normal = (0.0, -1.0);

@@ -64,6 +64,22 @@ cargo run --release
 - Hover over anything to see its material, temperature and state at the bottom.
 - **Save** and **Load** scenes, or pick one from **Scenes...**.
 
+## Make your own game
+
+No code needed. Open the editor, build a level, then press **🎮 Game**:
+
+1. **Goals and rules…** Choose where the player starts, click a coin (or gem,
+   heart, key, star) and click in the level to place some, then place the way
+   out. Rules add timers, enemies, falling rocks, doors that open...
+2. **▶ Try this level** plays it in its own window. If it can't be won, the
+   window says why.
+3. Name a new game, save your level and press **Add the open level**. Do the
+   same for the next one. Your game gets a title screen, pause, lives, and
+   remembers how far you got. Start it from the `Play` folder.
+
+`Play/Lamplighter.cmd` is a small example with three levels: open
+`scenes/lamplighter-1-road.txt` to see how it's made.
+
 ## Editing
 
 - **👆 Select** (V): click an object, or drag a box. A box picks up the objects

@@ -145,6 +145,7 @@ impl Sandbox {
         }
     }
     pub(super) fn event_panel(&mut self, ui: &mut egui::Ui) {
+        self.rules_panel(ui);
         ui.heading("Level events");
         ui.label("Place a zone that reacts when something enters it.");
         egui::ComboBox::from_id_salt("event_when")
@@ -261,15 +262,7 @@ impl Sandbox {
         if let Some(i) = fire {
             let t = self.sim.triggers[i].clone();
             self.change("test event", |app| {
-                t.fire(
-                    &mut app.sim.world,
-                    &mut app.sim.events,
-                    &mut app.sim.camera,
-                    &mut app.sim.lighting,
-                    &mut app.sim.backdrop,
-                    &mut app.sim.weather,
-                    None,
-                );
+                app.sim.act(&app.mats, &t.actions, (t.x + t.w / 2., t.y + t.h / 2.), None);
             });
             self.play();
         }
@@ -721,15 +714,18 @@ impl Sandbox {
                     self.studio.placement = None;
                 }
             } else {
+                let mut again = false;
                 match mode {
                     Placement::Event => self.place_event(at),
                     Placement::EventTarget => {
                         self.studio.event_target = at;
                     }
                     Placement::Light => self.place_studio_light(at),
-                    _ => {}
+                    other => again = self.place_game_thing(&other, at),
                 }
-                self.studio.placement = None;
+                if !again {
+                    self.studio.placement = None;
+                }
             }
             self.studio.dragging_asset = false;
         }
@@ -803,6 +799,7 @@ impl Sandbox {
                 h,
                 by,
                 repeat,
+                when: None,
                 actions,
                 fired: false,
                 occupied: false,
