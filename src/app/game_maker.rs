@@ -462,16 +462,23 @@ impl Sandbox {
 
     /// Play the level on screen in the game window, saved or not.
     fn try_level(&mut self) {
-        let snap = if self.played { self.built_level().clone() } else { self.sim.snapshot() };
-        let name = game::nice_name(Path::new(&self.scene_path));
-        let info = GameFile { title: name.clone(), tools: self.player_tools && !self.sim.supplies.stations.is_empty(), levels: vec![Level { scene: "live/try-level.txt".into(), name }], ..Default::default() };
-        let done = std::fs::create_dir_all("live")
-            .and_then(|_| std::fs::write("live/try-level.txt", scene::save(&snap, &self.mats)))
-            .and_then(|_| std::fs::write("live/try-level.game", info.to_text()));
-        match done {
-            Ok(()) => self.play_file(Path::new("live/try-level.game")),
+        match self.write_try("live") {
+            Ok(file) => self.play_file(&file),
             Err(e) => self.say(format!("Couldn't get the level ready: {e}")),
         }
+    }
+
+    /// Write the level on screen as a game of its own in `dir` (next to
+    /// scenes/, so its assets are found the same way).
+    pub(super) fn write_try(&mut self, dir: &str) -> std::io::Result<PathBuf> {
+        let snap = if self.played { self.built_level().clone() } else { self.sim.snapshot() };
+        let name = game::nice_name(Path::new(&self.scene_path));
+        let info = GameFile { title: name.clone(), tools: self.player_tools && !self.sim.supplies.stations.is_empty(), levels: vec![Level { scene: Path::new(dir).join("try-level.txt"), name }], ..Default::default() };
+        let file = Path::new(dir).join("try-level.game");
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(&info.levels[0].scene, scene::save(&snap, &self.mats))?;
+        std::fs::write(&file, info.to_text())?;
+        Ok(file)
     }
 
     fn play_file(&mut self, file: &Path) {

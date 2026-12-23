@@ -4571,6 +4571,29 @@ body rect wood 40 60 20 10
     }
 
     #[test]
+    fn trying_a_level_plays_it_as_built_without_saving() {
+        for level in ["lamplighter-1-road", "lamplighter-3-store", "ember-rise"] {
+            let mut h = editor();
+            let app = h.state_mut();
+            app.scene_path = format!("scenes/{level}.txt");
+            app.load_scene();
+            let (at, pickups) = (app.sim.physics.player_status().unwrap().x, app.sim.rules.pickups.len());
+            app.sim.physics.set_controls(grave_engine::physics::Controls { walk: 1.0, ..Default::default() });
+            for _ in 0..80 { app.step_once(); }
+            // (As deep as live/, so `../assets` still works.)
+            let dir = format!("target-try-{}-{level}", std::process::id());
+            let file = app.write_try(&dir).unwrap();
+            let mut g = grave_engine::game::Game::open(&file, Materials::load_dir("materials"), None).unwrap();
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert!(g.problems.is_empty(), "{level}: {:?}", g.problems);
+            assert_eq!(g.sim.rules.pickups.len(), pickups, "{level}: as built, not as played");
+            g.restart();
+            let p = g.sim.physics.player_status().unwrap();
+            assert!((p.x - at).abs() < 1.0 && p.look.is_some(), "{level}: {} {at}", p.x);
+        }
+    }
+
+    #[test]
     fn rules_can_be_added_from_the_lists_and_written_by_hand() {
         let mut h = editor();
         h.set_size(Vec2::new(1500.0, 1800.0));
